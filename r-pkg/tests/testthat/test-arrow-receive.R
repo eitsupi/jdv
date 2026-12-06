@@ -73,11 +73,17 @@ test_that(
       frame = polars::pl$DataFrame(id = 1:3, label = c("a", "b", "c")),
       series = polars::as_polars_series(c("a", "b", "c"), "label")
     )
+    expected <- list(
+      frame = list(id = 1:3, label = c("a", "b", "c")),
+      series = list(label = c("a", "b", "c"))
+    )
     for (name in names(objects)) {
       expect_identical(jdv_source(objects[[name]])$access, "sequential")
       view <- register_view(objects[[name]])
+      # The struct Series made for export is referenced only by the stream.
+      gc()
       rows <- read_arrow_view(view)
-      expect_identical(rows$label, c("a", "b", "c"), label = name)
+      expect_identical(as.list(rows), expected[[name]], label = name)
       .jdv_close_internal(view$id)
     }
     expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
