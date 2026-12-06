@@ -1,3 +1,19 @@
+# an unavailable producer package is reported as unsupported
+
+    Code
+      .jdv_sequential_acquire(arrow_object)
+    Condition
+      Error:
+      ! Viewing Arrow data requires the arrow package, which is not available.
+
+---
+
+    Code
+      .jdv_sequential_acquire(stream_object)
+    Condition
+      Error:
+      ! Sequential views require the optional nanoarrow package.
+
 # stream receivers own and release what the producer wrote
 
     Code
@@ -16,6 +32,18 @@
     Condition
       Error:
       ! The Arrow producer did not export a stream.
+
+---
+
+    Code
+      .jdv_stream_receive(function(receiver) {
+        kept <<- receiver
+        write(receiver)
+        stop("producer failed after keeping the receiver")
+      })
+    Condition
+      Error:
+      ! producer failed after keeping the receiver
 
 ---
 

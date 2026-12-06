@@ -8,7 +8,7 @@
   ) {
     stop("Expected a nanoarrow_array_stream pointer.", call. = FALSE)
   }
-  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
+  if (!.jdv_is_installed("nanoarrow")) {
     stop(
       "Stream export requires the optional nanoarrow package.",
       call. = FALSE

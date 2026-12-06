@@ -8,31 +8,54 @@ fetch_arrow_page <- function(view, max_rows = 2) {
     allow_binary = TRUE
   )
   expect_s3_class(response, "jdv_binary_packet")
-  as.data.frame(arrow::read_ipc_stream(response$payload))
+  list(
+    result = .jdv_json_parse(response$header)$result,
+    data = as.data.frame(arrow::read_ipc_stream(response$payload))
+  )
 }
 
-test_that("arrow producers export into jdv without the nanoarrow adapter", {
+test_that("arrow producers are read to the end without nanoarrow", {
   skip_if_not_installed("arrow")
+  local_mocked_bindings(
+    .jdv_is_installed = function(package) package != "nanoarrow",
+    .package = "jdv"
+  )
   table <- arrow::arrow_table(id = 1:3, label = c("a", "b", "c"))
   objects <- list(
     table = table,
     record_batch = arrow::record_batch(id = 1:3, label = c("a", "b", "c")),
     reader = arrow::as_record_batch_reader(table)
   )
-  local_mocked_bindings(
-    .jdv_stream_move = function(stream) stop("nanoarrow route was used"),
-    .package = "jdv"
-  )
   for (name in names(objects)) {
-    object <- objects[[name]]
-    expect_identical(jdv_source(object)$access, "sequential", label = name)
-    view <- register_view(object)
-    page <- fetch_arrow_page(view)
-    expect_identical(page$id, 1:2, label = name)
-    expect_identical(page$label, c("a", "b"), label = name)
+    expect_identical(jdv_source(objects[[name]])$access, "sequential")
+    view <- register_view(objects[[name]])
+    # The reader made from a table is referenced only by the exported stream.
+    gc()
+    pages <- list()
+    repeat {
+      page <- fetch_arrow_page(view)
+      pages[[length(pages) + 1L]] <- page$data
+      if (page$result$done || length(pages) > 3L) break
+    }
+    expect_identical(nrow(pages[[1L]]), 2L, label = name)
+    rows <- do.call(rbind, pages)
+    expect_identical(rows$id, 1:3, label = name)
+    expect_identical(rows$label, c("a", "b", "c"), label = name)
+    expect_true(page$result$done, label = name)
     .jdv_close_internal(view$id)
   }
   expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
+})
+
+test_that("an unavailable producer package is reported as unsupported", {
+  local_mocked_bindings(
+    .jdv_is_installed = function(package) FALSE,
+    .package = "jdv"
+  )
+  arrow_object <- structure(list(), class = c("Table", "ArrowTabular"))
+  expect_snapshot(error = TRUE, .jdv_sequential_acquire(arrow_object))
+  stream_object <- structure(list(), class = "nanoarrow_array_stream")
+  expect_snapshot(error = TRUE, .jdv_sequential_acquire(stream_object))
 })
 
 test_that("stream receivers own and release what the producer wrote", {
@@ -59,14 +82,18 @@ test_that("stream receivers own and release what the producer wrote", {
 
     expect_snapshot(error = TRUE, .jdv_stream_receive(function(receiver) NULL))
 
-    # A receiver kept by the producer no longer points to jdv memory.
+    # A receiver kept by a failing producer no longer points to jdv memory,
+    # and the stream written before the failure is released.
     kept <- NULL
-    token <- .jdv_stream_receive(function(receiver) {
-      kept <<- receiver
-      write(receiver)
+    expect_snapshot(error = TRUE, {
+      .jdv_stream_receive(function(receiver) {
+        kept <<- receiver
+        write(receiver)
+        stop("producer failed after keeping the receiver")
+      })
     })
+    expect_identical(owner$counts()[[4L]], 0L)
     expect_snapshot(error = TRUE, .Call(init, kept, 0L, 0L, NULL))
-    .jdv_stream_close(token)
 
     expect_identical(owner$counts()[[4L]], 0L)
     expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
