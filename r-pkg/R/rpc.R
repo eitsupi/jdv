@@ -900,8 +900,8 @@ jdv_json_object <- function(x = list()) {
 #' Register an object for a transport-independent viewer
 #'
 #' @param x A data frame or matrix for grid views; an Arrow Table, RecordBatch,
-#'   or RecordBatchReader, nanoarrow array stream, or Polars DataFrame for a
-#'   sequential grid; or an R object to explore in a tree view.
+#'   or RecordBatchReader, nanoarrow array stream, or Polars DataFrame or Series
+#'   for a sequential grid; or an R object to explore in a tree view.
 #' @param title Optional title. Reusing a non-NULL title replaces its table
 #'   generation; NULL titles always create independent tables.
 #' @param mode Grid view mode: `"auto"`, `"snapshot"`, or `"paged"`.
@@ -921,14 +921,14 @@ jdv_json_object <- function(x = list()) {
 #'   evaluating it.
 #' @details
 #' Sequential sources are exported as Arrow C streams and moved into the viewer
-#' without fetching a record batch. Arrow objects are exported by the arrow
-#' package itself; nanoarrow array streams and Polars DataFrames use the
-#' optional nanoarrow package. Their total row count is unknown. They support
-#' forward-only pages, not Snapshot/Paged modes, random access, sorting, or
-#' filtering. The mode and collation arguments apply to ordinary R tables.
-#' Closing or replacing a view releases its stream and any retained batch. A
-#' string call to [jdv_rpc()] cannot consume a sequential page; those pages
-#' require the viewer binary transport.
+#' without fetching a record batch. Arrow objects and Polars DataFrames and
+#' Series are exported by the arrow and polars packages themselves; nanoarrow
+#' array streams use the optional nanoarrow package. Their total row count is
+#' unknown. They support forward-only pages, not Snapshot/Paged modes, random
+#' access, sorting, or filtering. The mode and collation arguments apply to
+#' ordinary R tables. Closing or replacing a view releases its stream and any
+#' retained batch. A string call to [jdv_rpc()] cannot consume a sequential
+#' page; those pages require the viewer binary transport.
 #'
 #' Re-registering a title that is still active reuses its view ID and increments
 #' its generation. Closing that view removes the title association, so a later

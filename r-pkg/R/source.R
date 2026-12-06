@@ -61,6 +61,11 @@ jdv_source.polars_data_frame <- function(x, ...) {
   .jdv_stream_source(x)
 }
 
+#' @exportS3Method jdv_source polars_series
+jdv_source.polars_series <- function(x, ...) {
+  .jdv_stream_source(x)
+}
+
 #' @exportS3Method jdv_source default
 jdv_source.default <- function(x, ...) {
   structure(list(kind = "tree", data = x), class = "jdv_tree_source")

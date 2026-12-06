@@ -47,6 +47,43 @@ test_that("arrow producers are read to the end without nanoarrow", {
   expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
 })
 
+read_arrow_view <- function(view) {
+  pages <- list()
+  repeat {
+    page <- fetch_arrow_page(view)
+    pages[[length(pages) + 1L]] <- page$data
+    if (page$result$done || length(pages) > 3L) break
+  }
+  expect_true(page$result$done)
+  do.call(rbind, pages)
+}
+
+test_that(
+  "Polars data frames and series are read to the end without nanoarrow",
+  {
+    skip_if_not_installed("polars")
+    skip_if_not_installed("arrow")
+    local_mocked_bindings(
+      .jdv_is_installed = function(package) {
+        package != "nanoarrow" && requireNamespace(package, quietly = TRUE)
+      },
+      .package = "jdv"
+    )
+    objects <- list(
+      frame = polars::pl$DataFrame(id = 1:3, label = c("a", "b", "c")),
+      series = polars::as_polars_series(c("a", "b", "c"), "label")
+    )
+    for (name in names(objects)) {
+      expect_identical(jdv_source(objects[[name]])$access, "sequential")
+      view <- register_view(objects[[name]])
+      rows <- read_arrow_view(view)
+      expect_identical(rows$label, c("a", "b", "c"), label = name)
+      .jdv_close_internal(view$id)
+    }
+    expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
+  }
+)
+
 test_that("an unavailable producer package is reported as unsupported", {
   local_mocked_bindings(
     .jdv_is_installed = function(package) FALSE,
@@ -56,6 +93,24 @@ test_that("an unavailable producer package is reported as unsupported", {
   expect_snapshot(error = TRUE, .jdv_sequential_acquire(arrow_object))
   stream_object <- structure(list(), class = "nanoarrow_array_stream")
   expect_snapshot(error = TRUE, .jdv_sequential_acquire(stream_object))
+  polars_object <- structure(list(), class = "polars_data_frame")
+  expect_snapshot(error = TRUE, .jdv_sequential_acquire(polars_object))
+})
+
+test_that("Polars without the internal exporter is unsupported", {
+  skip_if_not_installed("polars")
+  local_mocked_bindings(
+    .jdv_polars_exporter = function(x) NULL,
+    .package = "jdv"
+  )
+  frame <- structure(list(), class = "polars_data_frame")
+  expect_snapshot(
+    error = TRUE,
+    .jdv_sequential_acquire(frame),
+    transform = function(lines) {
+      gsub("polars [0-9.]+", "polars <version>", lines)
+    }
+  )
 })
 
 test_that("stream receivers own and release what the producer wrote", {
