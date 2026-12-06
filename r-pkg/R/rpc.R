@@ -118,7 +118,9 @@ jdv_condition <- function(code, message, details = NULL, extra = character()) {
   )
 }
 
-jdv_abort <- function(code, message) stop(jdv_condition(code, message))
+jdv_abort <- function(code, message) {
+  stop(jdv_condition(code, message))
+}
 
 # match.arg() for a public argument or option, failing with invalid_argument.
 .jdv_match_arg <- function(arg, choices, name) {
@@ -335,7 +337,9 @@ jdv_json_object <- function(x = list()) {
   structure(x, class = "jdv_json_object")
 }
 
-.jdv_json_values <- function(x) structure(unname(x), class = "jdv_json_array")
+.jdv_json_values <- function(x) {
+  structure(unname(x), class = "jdv_json_array")
+}
 
 .jdv_option_limit <- function(
   name,
@@ -519,7 +523,9 @@ jdv_json_object <- function(x = list()) {
   schema
 }
 
-.jdv_schema <- function(schemas) lapply(schemas, .jdv_schema_fields)
+.jdv_schema <- function(schemas) {
+  lapply(schemas, .jdv_schema_fields)
+}
 
 .jdv_json_channel_errors <- function(errors) {
   if (is.null(errors)) {
@@ -1849,7 +1855,9 @@ jdv_register <- function(
   page
 }
 
-`%||%` <- function(x, y) if (is.null(x)) y else x
+`%||%` <- function(x, y) {
+  if (is.null(x)) y else x
+}
 
 #' Process a viewer request or poll the local transport
 #'

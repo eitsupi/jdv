@@ -54,10 +54,9 @@ test_that("sequential pages preserve row order and only report observed EOF", {
   expect_null(result$descriptor$mapping)
   expect_length(result$pages, 3L)
   expect_identical(
-    lapply(
-      result$pages,
-      function(x) c(x$first_row, x$rows_fetched, x$rows_seen, x$done)
-    ),
+    lapply(result$pages, function(x) {
+      c(x$first_row, x$rows_fetched, x$rows_seen, x$done)
+    }),
     list(c(0, 2, 2, FALSE), c(2, 1, 3, FALSE), c(3, 0, 3, TRUE))
   )
   expect_gt(length(result$pages[[3]]$payload), 0L)
@@ -258,10 +257,9 @@ test_that("dictionary and nested list pages are self-contained", {
     max_rows = 2L
   )
   dict_values <- unlist(
-    lapply(
-      dict_result$pages[1:2],
-      function(x) as.data.frame(decode_page(x$payload))$category
-    ),
+    lapply(dict_result$pages[1:2], function(x) {
+      as.data.frame(decode_page(x$payload))$category
+    }),
     use.names = FALSE
   )
   expect_identical(as.character(dict_values), c("alpha", "beta", "alpha"))
@@ -275,10 +273,9 @@ test_that("dictionary and nested list pages are self-contained", {
     nanoarrow::as_nanoarrow_array_stream(list_reader),
     max_rows = 2L
   )
-  list_values <- lapply(
-    list_result$pages[1:2],
-    function(x) as.data.frame(decode_page(x$payload))$items
-  )
+  list_values <- lapply(list_result$pages[1:2], function(x) {
+    as.data.frame(decode_page(x$payload))$items
+  })
   expect_identical(
     unlist(list_values, recursive = FALSE),
     list(c(1L, 2L), integer(), 3L)
@@ -462,10 +459,9 @@ test_that("dictionary replacement remains batch scoped and is recopied", {
   )
   nested_values <- do.call(
     rbind,
-    lapply(
-      nested_result$pages[1:2],
-      function(page) as.data.frame(decode_page(page$payload))$group
-    )
+    lapply(nested_result$pages[1:2], function(page) {
+      as.data.frame(decode_page(page$payload))$group
+    })
   )
   expect_identical(
     as.character(nested_values$category),

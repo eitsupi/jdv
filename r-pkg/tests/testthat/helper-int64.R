@@ -18,12 +18,9 @@ int64_fixture <- function(values) {
   words <- unname(hex[values])
   words[is.na(values)] <- "8000000000000000"
   stopifnot(!anyNA(words))
-  bytes <- as.raw(unlist(lapply(
-    words,
-    function(word) {
-      as.raw(strtoi(substring(word, seq(15L, 1L, -2L), seq(16L, 2L, -2L)), 16L))
-    }
-  )))
+  bytes <- as.raw(unlist(lapply(words, function(word) {
+    as.raw(strtoi(substring(word, seq(15L, 1L, -2L), seq(16L, 2L, -2L)), 16L))
+  })))
   structure(
     readBin(
       bytes,

@@ -94,7 +94,9 @@ sequential_request <- function(
     .jdv_rpc_internal(request, allow_binary = TRUE)
   }
 }
-sequential_error <- function(value) .jdv_json_parse(value)$error$code
+sequential_error <- function(value) {
+  .jdv_json_parse(value)$error$code
+}
 
 # The backend is tested independently of producer S3 dispatch and native IPC.
 test_that(
@@ -248,7 +250,9 @@ test_that("replacement, eviction and deferred release follow view lifetime", {
     "stale_generation"
   )
   other <- .jdv_sequential_register(NULL)
-  state$on_page <- function() .jdv_close_internal(other$id)
+  state$on_page <- function() {
+    .jdv_close_internal(other$id)
+  }
   expect_s3_class(
     sequential_request(list(id = second$id, generation = 2)),
     "jdv_binary_packet"
@@ -256,7 +260,9 @@ test_that("replacement, eviction and deferred release follow view lifetime", {
   expect_identical(state$released, 2L)
   expect_length(.jdv_state$sequential_releases, 0L)
   state$on_page <- NULL
-  state$on_release <- function() .jdv_close_internal(notify = FALSE)
+  state$on_release <- function() {
+    .jdv_close_internal(notify = FALSE)
+  }
   .jdv_close_internal(second$id)
   expect_identical(state$released, 3L)
   expect_length(.jdv_state$sequential_releases, 0L)
@@ -268,7 +274,9 @@ test_that(
     state <- sequential_fixture()
     on.exit(.jdv_close_internal(notify = FALSE), add = TRUE)
     view <- .jdv_sequential_register(NULL, title = "live")
-    state$on_page <- function() .jdv_close_internal(view$id)
+    state$on_page <- function() {
+      .jdv_close_internal(view$id)
+    }
     expect_identical(
       sequential_error(sequential_request(view)),
       "view_not_found"
@@ -276,7 +284,9 @@ test_that(
     expect_identical(state$released, 1L)
     state$on_page <- NULL
     view <- .jdv_sequential_register(NULL, title = "new")
-    state$on_page <- function() register_view(list(value = 1), title = "new")
+    state$on_page <- function() {
+      register_view(list(value = 1), title = "new")
+    }
     expect_identical(
       sequential_error(sequential_request(view)),
       "stale_generation"

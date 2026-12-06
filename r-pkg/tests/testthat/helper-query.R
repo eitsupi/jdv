@@ -9,12 +9,9 @@ with_query_methods <- function(code) {
   )
   query_define_s4_record()
   on.exit(query_remove_s4_record(), add = TRUE)
-  previous <- lapply(
-    names(methods),
-    function(name) {
-      if (exists(name, table, inherits = FALSE)) get(name, table) else NULL
-    }
-  )
+  previous <- lapply(names(methods), function(name) {
+    if (exists(name, table, inherits = FALSE)) get(name, table) else NULL
+  })
   on.exit(
     {
       for (i in seq_along(methods)) {

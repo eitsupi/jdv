@@ -180,7 +180,9 @@ test_that("native binary callbacks validate before sending and recover for the n
   lifetimes <- new.env(parent = emptyenv())
   lifetimes$created <- 0L
   lifetimes$collected <- 0L
-  finalized <- function(e) lifetimes$collected <- lifetimes$collected + 1L
+  finalized <- function(e) {
+    lifetimes$collected <- lifetimes$collected + 1L
+  }
   callback <- function(message) {
     request <- .jdv_json_parse(message)
     case <- request$params$case

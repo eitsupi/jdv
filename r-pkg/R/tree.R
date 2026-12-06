@@ -3,7 +3,9 @@
 .jdv_tree_text_limit <- 1000L
 .jdv_tree_children_limit <- 32L
 
-.jdv_tree_info <- function(x) .Call(C_jdv_tree_info, x)
+.jdv_tree_info <- function(x) {
+  .Call(C_jdv_tree_info, x)
+}
 
 .jdv_tree_names <- function(x) {
   tryCatch(.Call(C_jdv_tree_names, x), error = function(error) character())
@@ -159,7 +161,9 @@
   paste0("`", gsub("`", "\\`", .jdv_encode_string(name), fixed = TRUE), "`")
 }
 
-.jdv_title_string <- function(name) .jdv_encode_string(name, quote = '"')
+.jdv_title_string <- function(name) {
+  .jdv_encode_string(name, quote = '"')
+}
 
 # The name of element `index` when it is a usable key: present, nonempty, and
 # unique among `names`.
@@ -270,12 +274,9 @@
       )
     }
   }
-  klass <- lapply(
-    as.list(klass),
-    function(item) {
-      if (is.na(item)) "" else enc2utf8(substr(item, 1L, .jdv_tree_text_limit))
-    }
-  )
+  klass <- lapply(as.list(klass), function(item) {
+    if (is.na(item)) "" else enc2utf8(substr(item, 1L, .jdv_tree_text_limit))
+  })
   .jdv_json_values(klass)
 }
 

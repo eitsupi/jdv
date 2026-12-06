@@ -621,7 +621,9 @@ test_that(
 test_that("vctrs records keep semantic ordering and formatting", {
   skip_if_not_installed("vctrs")
   x <- vctrs::new_rcrd(list(a = c(2, 1, NA_real_)), class = "jdv_test_record")
-  format_method <- function(x, ...) paste0("record:", vctrs::field(x, "a"))
+  format_method <- function(x, ...) {
+    paste0("record:", vctrs::field(x, "a"))
+  }
   with_column_method("format", "jdv_test_record", format_method, {
     with_column_method(
       "xtfrm",

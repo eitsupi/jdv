@@ -5,9 +5,13 @@
 # so identity is compared against a live object, never an address.
 
 # Reading a binding safely needs R_GetBindingType(), which exists from R 4.6.
-.jdv_track_supported <- function() getRversion() >= "4.6.0"
+.jdv_track_supported <- function() {
+  getRversion() >= "4.6.0"
+}
 
-.jdv_track_same <- function(x, y) isTRUE(.Call(C_jdv_tree_same, x, y))
+.jdv_track_same <- function(x, y) {
+  isTRUE(.Call(C_jdv_tree_same, x, y))
+}
 
 # The first environment from `env` outward that has a binding for `name`,
 # found without evaluating any binding. NULL when there is none.
@@ -123,10 +127,14 @@ jdv_binding <- function(name, env = parent.frame()) {
 # Read the binding behind a weak environment reference. `status` is one of
 # value, forced, delayed, active, missing, unbound, gone (environment
 # collected), or opaque. Only value and forced carry an object.
-.jdv_binding_read <- function(ref, name) .Call(C_jdv_binding_read, ref, name)
+.jdv_binding_read <- function(ref, name) {
+  .Call(C_jdv_binding_read, ref, name)
+}
 
 # Whether a binding read carries an object, so no evaluation is needed.
-.jdv_binding_readable <- function(read) read$status %in% c("value", "forced")
+.jdv_binding_readable <- function(read) {
+  read$status %in% c("value", "forced")
+}
 
 # Validate the explicit `binding` argument of jdv_register().
 .jdv_binding_spec <- function(binding) {
@@ -363,10 +371,9 @@ jdv_binding <- function(name, env = parent.frame()) {
 
 .jdv_track_entries <- function() {
   ids <- ls(.jdv_state$entries, all.names = TRUE)
-  entries <- lapply(
-    ids,
-    function(id) get(id, envir = .jdv_state$entries, inherits = FALSE)
-  )
+  entries <- lapply(ids, function(id) {
+    get(id, envir = .jdv_state$entries, inherits = FALSE)
+  })
   entries <- Filter(
     function(entry) {
       !is.null(entry$track_ref) &&
@@ -379,7 +386,9 @@ jdv_binding <- function(name, env = parent.frame()) {
   entries[order(vapply(entries, `[[`, numeric(1L), "sequence"))]
 }
 
-.jdv_track_active <- function() length(.jdv_track_entries()) > 0L
+.jdv_track_active <- function() {
+  length(.jdv_track_entries()) > 0L
+}
 
 # The task callback exists only while a tracked view does or the session is
 # subscribed to resource changes. It is independent of the viewer transport,

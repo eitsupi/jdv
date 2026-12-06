@@ -27,7 +27,9 @@
   .jdv_stream_move(stream)
 }
 
-.jdv_sequential_open <- function(token) .jdv_stream_open(token)
+.jdv_sequential_open <- function(token) {
+  .jdv_stream_open(token)
+}
 .jdv_sequential_page_row_limit <- function() {
   name <- "jdv.max_page_rows"
   value <- getOption(name, 2000)
@@ -51,7 +53,9 @@
 .jdv_sequential_can_release <- function() {
   .Call(C_jdv_arrow_status)[["busy"]] == 0L
 }
-.jdv_sequential_release_token <- function(token) .Call(C_jdv_arrow_close, token)
+.jdv_sequential_release_token <- function(token) {
+  .Call(C_jdv_arrow_close, token)
+}
 
 .jdv_sequential_flush <- function() {
   if (

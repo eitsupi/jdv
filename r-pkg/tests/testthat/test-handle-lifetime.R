@@ -45,12 +45,9 @@ test_that("unreachable child wrappers are finalized while the parent remains", {
 test_that("the descendant cap is reusable after a child closes", {
   root <- jdv_handle(as.list(seq_len(33L)))
   on.exit(jdv_handle_close(root), add = TRUE)
-  children <- lapply(
-    seq_len(32L),
-    function(index) {
-      jdv_handle_open(root, list(list(type = "index", index = index)))
-    }
-  )
+  children <- lapply(seq_len(32L), function(index) {
+    jdv_handle_open(root, list(list(type = "index", index = index)))
+  })
   expect_error(
     jdv_handle_open(root, list(list(type = "index", index = 33L))),
     class = "jdv_error_limit_exceeded"

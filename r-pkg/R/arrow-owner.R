@@ -116,7 +116,9 @@
 }
 
 # Low-level cleanup remains callable by namespace teardown.
-.jdv_stream_cleanup <- function() invisible(.Call(C_jdv_arrow_cleanup))
+.jdv_stream_cleanup <- function() {
+  invisible(.Call(C_jdv_arrow_cleanup))
+}
 
 .jdv_stream_status <- function() {
   .jdv_assert_active()

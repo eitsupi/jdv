@@ -24,18 +24,15 @@ snapshot_table <- function(x, collation = "C", limits = list(), budget = NULL) {
     )
   }
   model <- query_try(function() table_model(x), "invalid_request")
-  columns <- lapply(
-    seq_along(model$columns),
-    function(j) {
-      column_extract(
-        model$columns[[j]],
-        c("display", "na", "values", "sortKey", "text"),
-        collation,
-        model$schema[[j]],
-        budget
-      )
-    }
-  )
+  columns <- lapply(seq_along(model$columns), function(j) {
+    column_extract(
+      model$columns[[j]],
+      c("display", "na", "values", "sortKey", "text"),
+      collation,
+      model$schema[[j]],
+      budget
+    )
+  })
   list(
     nrow = model$nrow,
     ncol = model$ncol,

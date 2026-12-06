@@ -127,10 +127,9 @@ test_that("a nanoarrow producer and its export dependency survive GC", {
       x = 1:3,
       y = c("a", "b", "c")
     ))
-    producer <- nanoarrow::array_stream_set_finalizer(
-      producer,
-      function() counter$n <- counter$n + 1L
-    )
+    producer <- nanoarrow::array_stream_set_finalizer(producer, function() {
+      counter$n <- counter$n + 1L
+    })
     .jdv_stream_move(producer)
   })
   on.exit(.jdv_stream_cleanup(), add = TRUE)
@@ -160,10 +159,9 @@ test_that(
       table <- arrow::arrow_table(x = 1:3)
       reader <- arrow::as_record_batch_reader(table)
       producer <- nanoarrow::as_nanoarrow_array_stream(reader)
-      producer <- nanoarrow::array_stream_set_finalizer(
-        producer,
-        function() counter$n <- counter$n + 1L
-      )
+      producer <- nanoarrow::array_stream_set_finalizer(producer, function() {
+        counter$n <- counter$n + 1L
+      })
       .jdv_stream_move(producer)
     })
     on.exit(.jdv_stream_cleanup(), add = TRUE)
@@ -271,7 +269,9 @@ test_that(
             } else {
               library.dynam.unload("jdv", find.package("jdv"))
             }
-            counts <- function() .Call(methods$owner_counts)
+            counts <- function() {
+              .Call(methods$owner_counts)
+            }
             stopifnot(identical(counts(), c(1L, 1L, 1L, 0L)))
             invisible(gc())
             stopifnot(identical(counts(), c(1L, 1L, 1L, 0L)))
