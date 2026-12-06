@@ -1,16 +1,9 @@
-# jdv (development version)
+# jdv 0.1.1
 
-- Arrow Table, RecordBatch, and RecordBatchReader objects open in the sequential
-  viewer without the nanoarrow package. RecordBatch objects previously opened in
-  the tree view.
-
-- Polars DataFrames open in the sequential viewer without the nanoarrow package.
-  Polars Series also open there as one-column tables; they previously opened in
-  the tree view.
-
-- Arrow Datasets, Arrow dplyr queries, and Polars LazyFrames open in the
-  sequential viewer. Their query starts running when the view is opened, and
-  rows are read as the viewer loads more pages.
+- `jdv_view()` now supports objects from the arrow and polars packages without
+  requiring nanoarrow. This includes Arrow tables, record batches, and record
+  batch readers (#2), Polars data frames and series (#3), and Arrow datasets,
+  Arrow-backed dplyr queries, and Polars lazy frames (#4).
 
 # jdv 0.1.0
 
