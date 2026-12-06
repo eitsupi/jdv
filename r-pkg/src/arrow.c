@@ -46,6 +46,7 @@ typedef struct {
     int entered;
     jdv_arrow_page_state *busy_page;
     void *pending_bytes;
+    SEXP receiver;
 } jdv_arrow_call;
 
 static jdv_arrow_record *registry = NULL;
@@ -243,6 +244,11 @@ static void operation_cleanup(void *data)
     }
     free(call->pending_bytes);
     call->pending_bytes = NULL;
+    /* A producer may have kept the receiver; it must not reach freed memory. */
+    if (call->receiver) {
+        R_ClearExternalPtr(call->receiver);
+        call->receiver = NULL;
+    }
     if (pending) {
         (void)R_ToplevelExec(release_top_level, pending);
     }
@@ -419,7 +425,37 @@ static SEXP next_body(void *data)
     return commit_record(call);
 }
 
+/* The receiver points into the pending record, so an error, interrupt or
+ * reentrant request during export is handled by the operation cleanup, which
+ * releases anything the producer already wrote. The operation depth defers
+ * registry cleanup and refuses unload while the producer runs. */
+static SEXP receive_body(void *data)
+{
+    jdv_arrow_call *call = (jdv_arrow_call *)data;
+    jdv_arrow_record *record;
+    struct ArrowArrayStream *stream;
+    SEXP receiver, expression;
+    if (!Rf_isFunction(call->argument))
+        Rf_error("Expected an Arrow stream export function.");
+    record = new_record(call, JDV_ARROW_STREAM);
+    stream = &record->value.stream;
+    receiver = PROTECT(R_MakeExternalPtr(stream, Rf_install("jdv_arrow_receiver"),
+                                         R_NilValue));
+    call->receiver = receiver;
+    expression = PROTECT(Rf_lang2(call->argument, receiver));
+    (void)Rf_eval(expression, R_GlobalEnv);
+    R_ClearExternalPtr(receiver);
+    call->receiver = NULL;
+    UNPROTECT(2);
+    if (!stream->release)
+        Rf_error("The Arrow producer did not export a stream.");
+    if (!stream->get_schema || !stream->get_next)
+        Rf_error("The Arrow producer exported an incomplete stream.");
+    return commit_record(call);
+}
+
 SEXP C_jdv_arrow_move(SEXP exported) { return run_operation(exported, move_body); }
+SEXP C_jdv_arrow_receive(SEXP export) { return run_operation(export, receive_body); }
 SEXP C_jdv_arrow_schema(SEXP token) { return run_operation(token, schema_body); }
 SEXP C_jdv_arrow_next(SEXP token) { return run_operation(token, next_body); }
 

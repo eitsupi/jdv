@@ -697,8 +697,8 @@ jdv_notifications <- function() {
 
 #' Open an object in the local jdv viewer
 #'
-#' @param x A data frame or matrix for grid views; an Arrow Table or
-#'   RecordBatchReader, nanoarrow array stream, or Polars DataFrame for a
+#' @param x A data frame or matrix for grid views; an Arrow Table, RecordBatch,
+#'   or RecordBatchReader, nanoarrow array stream, or Polars DataFrame for a
 #'   sequential grid; or an R object to explore in a tree view.
 #' @param title Display title. When omitted, the expression passed as `x` is
 #'   used; explicitly passing `NULL` creates an independent table slot.

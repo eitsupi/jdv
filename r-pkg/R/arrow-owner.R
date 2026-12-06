@@ -30,6 +30,23 @@
   token
 }
 
+# `export` receives an empty ArrowArrayStream pointer (an external pointer
+# without a class) and must write one stream into it. The pointer is valid only
+# during the call, and the native operation releases a partially written stream
+# when export fails.
+.jdv_stream_receive <- function(export) {
+  .jdv_assert_active()
+  if (.Call(C_jdv_arrow_status)[["busy"]] != 0L) {
+    stop(
+      "Arrow stream registration is unavailable during a producer callback.",
+      call. = FALSE
+    )
+  }
+  token <- .Call(C_jdv_arrow_receive, export)
+  .jdv_assert_active()
+  token
+}
+
 .jdv_stream_schema <- function(token) {
   .jdv_assert_active()
   value <- .Call(C_jdv_arrow_schema, token)

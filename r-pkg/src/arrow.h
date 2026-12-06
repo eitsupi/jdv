@@ -4,6 +4,7 @@
 #include <Rinternals.h>
 
 SEXP C_jdv_arrow_move(SEXP exported);
+SEXP C_jdv_arrow_receive(SEXP export);
 SEXP C_jdv_arrow_schema(SEXP token);
 SEXP C_jdv_arrow_next(SEXP token);
 SEXP C_jdv_arrow_close(SEXP token);

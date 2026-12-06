@@ -13,6 +13,7 @@ test_that("the native library registers only its private routines", {
         "C_jdv_arrow_",
         c(
           "move",
+          "receive",
           "schema",
           "next",
           "close",

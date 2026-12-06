@@ -1,5 +1,22 @@
 # A sequential view owns only its moved C stream and logical descriptors.
+# Known Arrow producers export directly into a jdv receiver so that the optional
+# nanoarrow package is needed only for its own streams and the remaining
+# adapters. The route is chosen before export because readers are consumed.
 .jdv_sequential_acquire <- function(x) {
+  if (inherits(x, c("RecordBatchReader", "ArrowTabular"))) {
+    if (!requireNamespace("arrow", quietly = TRUE)) {
+      query_error(
+        "unsupported",
+        "Viewing Arrow data requires the arrow package, which is not available."
+      )
+    }
+    reader <- if (inherits(x, "RecordBatchReader")) {
+      x
+    } else {
+      arrow::as_record_batch_reader(x)
+    }
+    return(.jdv_stream_receive(function(receiver) reader$export_to_c(receiver)))
+  }
   if (!requireNamespace("nanoarrow", quietly = TRUE)) {
     query_error(
       "unsupported",

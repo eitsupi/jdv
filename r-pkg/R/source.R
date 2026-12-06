@@ -35,6 +35,9 @@ jdv_source.matrix <- function(x, ...) .jdv_grid_source(x)
 #' @exportS3Method jdv_source Table
 jdv_source.Table <- function(x, ...) .jdv_stream_source(x)
 
+#' @exportS3Method jdv_source RecordBatch
+jdv_source.RecordBatch <- function(x, ...) .jdv_stream_source(x)
+
 #' @exportS3Method jdv_source RecordBatchReader
 jdv_source.RecordBatchReader <- function(x, ...) .jdv_stream_source(x)
 
