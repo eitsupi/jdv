@@ -289,7 +289,7 @@ static SEXP commit_record(jdv_arrow_call *call)
 {
     jdv_arrow_record *record = call->pending;
     if (cleanup_requested)
-        Rf_error("Arrow cleanup was requested during this operation.");
+        Rf_errorcall(R_NilValue, "Arrow cleanup was requested during this operation.");
     record->next = registry;
     registry = record;
     call->pending = NULL;
@@ -448,9 +448,9 @@ static SEXP receive_body(void *data)
     call->receiver = NULL;
     UNPROTECT(2);
     if (!stream->release)
-        Rf_error("The Arrow producer did not export a stream.");
+        Rf_errorcall(R_NilValue, "The Arrow producer did not export a stream.");
     if (!stream->get_schema || !stream->get_next)
-        Rf_error("The Arrow producer exported an incomplete stream.");
+        Rf_errorcall(R_NilValue, "The Arrow producer exported an incomplete stream.");
     return commit_record(call);
 }
 
