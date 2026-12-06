@@ -900,8 +900,9 @@ jdv_json_object <- function(x = list()) {
 #' Register an object for a transport-independent viewer
 #'
 #' @param x A data frame or matrix for grid views; an Arrow Table, RecordBatch,
-#'   or RecordBatchReader, nanoarrow array stream, or Polars DataFrame or Series
-#'   for a sequential grid; or an R object to explore in a tree view.
+#'   RecordBatchReader, Dataset, or dplyr query, nanoarrow array stream, or
+#'   Polars DataFrame, Series, or LazyFrame for a sequential grid; or an R
+#'   object to explore in a tree view.
 #' @param title Optional title. Reusing a non-NULL title replaces its table
 #'   generation; NULL titles always create independent tables.
 #' @param mode Grid view mode: `"auto"`, `"snapshot"`, or `"paged"`.

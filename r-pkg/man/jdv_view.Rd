@@ -14,8 +14,9 @@ jdv_view(
 }
 \arguments{
 \item{x}{A data frame or matrix for grid views; an Arrow Table, RecordBatch,
-or RecordBatchReader, nanoarrow array stream, or Polars DataFrame or Series
-for a sequential grid; or an R object to explore in a tree view.}
+RecordBatchReader, Dataset, or dplyr query, nanoarrow array stream, or
+Polars DataFrame, Series, or LazyFrame for a sequential grid; or an R
+object to explore in a tree view.}
 
 \item{title}{Display title. When omitted, the expression passed as \code{x} is
 used; explicitly passing \code{NULL} creates an independent table slot.}

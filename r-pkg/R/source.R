@@ -61,6 +61,21 @@ jdv_source.polars_data_frame <- function(x, ...) {
   .jdv_stream_source(x)
 }
 
+#' @exportS3Method jdv_source Dataset
+jdv_source.Dataset <- function(x, ...) {
+  .jdv_stream_source(x)
+}
+
+#' @exportS3Method jdv_source arrow_dplyr_query
+jdv_source.arrow_dplyr_query <- function(x, ...) {
+  .jdv_stream_source(x)
+}
+
+#' @exportS3Method jdv_source polars_lazy_frame
+jdv_source.polars_lazy_frame <- function(x, ...) {
+  .jdv_stream_source(x)
+}
+
 #' @exportS3Method jdv_source polars_series
 jdv_source.polars_series <- function(x, ...) {
   .jdv_stream_source(x)

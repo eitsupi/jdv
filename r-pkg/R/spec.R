@@ -1567,20 +1567,24 @@
 #' ```
 #'
 #' `x` may be a data frame, matrix, or another R object. Data frames and
-#' matrices register as grid views. Arrow Table, RecordBatch, and
-#' RecordBatchReader objects, `nanoarrow_array_stream` pointers, and Polars
-#' DataFrame and Series objects register as forward-only Arrow grid views. A
-#' Polars Series is shown as a one-column table. Arrow objects and Polars
-#' objects export their stream through the arrow and polars packages without
-#' nanoarrow. Polars objects are exported with the oldest Polars compatibility
-#' level. `nanoarrow_array_stream` pointers use the optional nanoarrow producer
-#' adapter. When the package an adapter needs is unavailable, or the installed
-#' polars cannot export a stream, registration fails with the `unsupported`
-#' error code and names that package. Their `mode` and `collation` arguments do
-#' not change sequential access. Other objects use the tree view by default.
-#' [jdv_register()] returns `list(id, generation)` and does not open a socket.
-#' Its `view/open` message, and every other notification, is queued; see the
-#' Notification delivery section.
+#' matrices register as grid views. Arrow Table, RecordBatch, RecordBatchReader,
+#' and Dataset objects, Arrow dplyr queries, `nanoarrow_array_stream` pointers,
+#' and Polars DataFrame, Series, and LazyFrame objects register as forward-only
+#' Arrow grid views. A Polars Series is shown as a one-column table. Lazy
+#' sources (Arrow datasets and queries and Polars LazyFrames) start running
+#' their query when they are registered; classifying them for a view does not
+#' run it. A LazyFrame runs on the Polars streaming engine and keeps the row
+#' order of `collect()`. Arrow objects and Polars objects export their stream
+#' through the arrow and polars packages without nanoarrow. Polars objects are
+#' exported with the oldest Polars compatibility level. `nanoarrow_array_stream`
+#' pointers use the optional nanoarrow producer adapter. When the package an
+#' adapter needs is unavailable, or the installed polars cannot export a stream,
+#' registration fails with the `unsupported` error code and names that package.
+#' Their `mode` and `collation` arguments do not change sequential access. Other
+#' objects use the tree view by default. [jdv_register()] returns
+#' `list(id, generation)` and does not open a socket. Its `view/open` message,
+#' and every other notification, is queued; see the Notification delivery
+#' section.
 #'
 #' [jdv_view()] registers the view, opens the local connection on first use
 #' (unless [jdv_connect()] already did), sends `hello` on a new connection, then

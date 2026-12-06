@@ -103,6 +103,40 @@ test_that("an unavailable producer package is reported as unsupported", {
   expect_snapshot(error = TRUE, .jdv_sequential_acquire(polars_object))
 })
 
+test_that("lazy Arrow and Polars queries run when they are registered", {
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("polars")
+  local_mocked_bindings(
+    .jdv_is_installed = function(package) {
+      package != "nanoarrow" && requireNamespace(package, quietly = TRUE)
+    },
+    .package = "jdv"
+  )
+  path <- withr::local_tempfile(fileext = ".parquet")
+  arrow::write_parquet(data.frame(id = 1:3), path)
+  dataset <- arrow::open_dataset(path)
+  # arrow makes this query object for dplyr verbs; dplyr is not a dependency.
+  query <- getFromNamespace("arrow_dplyr_query", "arrow")(dataset)
+  objects <- list(
+    dataset = dataset,
+    query = query,
+    lazy_frame = polars::pl$LazyFrame(id = 1:3)$filter(
+      polars::pl$col("id") > 0L
+    )
+  )
+  for (name in names(objects)) {
+    expect_identical(jdv_source(objects[[name]])$access, "sequential")
+    view <- register_view(objects[[name]])
+    expect_identical(read_arrow_view(view)$id, 1:3, label = name)
+    .jdv_close_internal(view$id)
+  }
+
+  # Classification does not run the query, which would fail to read the file.
+  missing <- polars::pl$scan_parquet(file.path(tempdir(), "missing.parquet"))
+  expect_identical(jdv_source(missing)$access, "sequential")
+  expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
+})
+
 test_that("Polars without the internal exporter is unsupported", {
   skip_if_not_installed("polars")
   local_mocked_bindings(
