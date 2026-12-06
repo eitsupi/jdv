@@ -14,8 +14,9 @@ jdv_register(
 }
 \arguments{
 \item{x}{A data frame or matrix for grid views; an Arrow Table, RecordBatch,
-or RecordBatchReader, nanoarrow array stream, or Polars DataFrame or Series
-for a sequential grid; or an R object to explore in a tree view.}
+RecordBatchReader, Dataset, or dplyr query, nanoarrow array stream, or
+Polars DataFrame, Series, or LazyFrame for a sequential grid; or an R
+object to explore in a tree view.}
 
 \item{title}{Optional title. Reusing a non-NULL title replaces its table
 generation; NULL titles always create independent tables.}

@@ -5,49 +5,90 @@
 }
 
 # polars has no public API that writes a C stream to a given address, so this
-# uses the internal exporter of the struct Series that polars itself uses in
-# as_nanoarrow_array_stream(). Returns NULL when that exporter cannot be
-# found; conversion errors are not caught.
+# uses the internal exporters that polars itself uses in
+# as_nanoarrow_array_stream(): a lazy frame exports its query, and other objects
+# export a struct Series. Returns a function that writes into a receiver, or
+# NULL when the exporter cannot be found; conversion errors are not caught.
 .jdv_polars_exporter <- function(x) {
-  series <- polars::as_polars_series(x)
-  tryCatch(
-    {
-      export <- series$`_s`$to_arrow_c_stream
-      if (is.function(export)) export
-    },
-    error = function(e) NULL
-  )
+  lookup <- function(object) {
+    tryCatch(
+      {
+        export <- object$to_arrow_c_stream
+        if (is.function(export)) export
+      },
+      error = function(e) NULL
+    )
+  }
+  if (inherits(x, "polars_lazy_frame")) {
+    export <- lookup(x$`_ldf`)
+    if (is.null(export)) {
+      return(NULL)
+    }
+    # The streaming engine produces batches as the query runs. Order is
+    # maintained so that the view follows the query's output order where the
+    # query defines one.
+    return(function(receiver) {
+      export(
+        receiver,
+        polars_compat_level = "oldest",
+        engine = "streaming",
+        maintain_order = TRUE,
+        chunk_size = NULL
+      )
+    })
+  }
+  # A Series is shown as a one-column table.
+  if (inherits(x, "polars_series")) {
+    x <- x$to_frame()
+  }
+  export <- lookup(polars::as_polars_series(x)$`_s`)
+  if (is.null(export)) {
+    return(NULL)
+  }
+  function(receiver) export(receiver, polars_compat_level = "oldest")
 }
+
+.jdv_arrow_classes <- c(
+  "RecordBatchReader",
+  "ArrowTabular",
+  "Dataset",
+  "arrow_dplyr_query"
+)
+.jdv_polars_classes <- c(
+  "polars_data_frame",
+  "polars_series",
+  "polars_lazy_frame"
+)
 
 # A sequential view owns only its moved C stream and logical descriptors.
 # Arrow and polars objects export directly into a jdv receiver, so the optional
 # nanoarrow package is needed only for its own streams. The route is chosen
 # before export because readers are consumed.
 .jdv_sequential_acquire <- function(x) {
-  if (inherits(x, c("RecordBatchReader", "ArrowTabular"))) {
+  if (inherits(x, .jdv_arrow_classes)) {
     if (!.jdv_is_installed("arrow")) {
       query_error(
         "unsupported",
         "Viewing Arrow data requires the arrow package, which is not available."
       )
     }
-    reader <- if (inherits(x, "RecordBatchReader")) {
-      x
-    } else {
-      arrow::as_record_batch_reader(x)
-    }
-    return(.jdv_stream_receive(function(receiver) reader$export_to_c(receiver)))
+    # Making a reader can plan a query, so it runs inside the receiver
+    # operation like the export itself.
+    return(.jdv_stream_receive(function(receiver) {
+      reader <- if (inherits(x, "RecordBatchReader")) {
+        x
+      } else {
+        arrow::as_record_batch_reader(x)
+      }
+      reader$export_to_c(receiver)
+    }))
   }
-  if (inherits(x, c("polars_data_frame", "polars_series"))) {
+  if (inherits(x, .jdv_polars_classes)) {
     if (!.jdv_is_installed("polars")) {
       query_error(
         "unsupported",
         "Viewing Polars data requires the polars package, which is not available."
       )
-    }
-    # A Series is shown as a one-column table.
-    if (inherits(x, "polars_series")) {
-      x <- x$to_frame()
     }
     export <- .jdv_polars_exporter(x)
     if (is.null(export)) {
@@ -60,9 +101,7 @@
         )
       )
     }
-    return(.jdv_stream_receive(function(receiver) {
-      export(receiver, polars_compat_level = "oldest")
-    }))
+    return(.jdv_stream_receive(export))
   }
   if (!.jdv_is_installed("nanoarrow")) {
     query_error(

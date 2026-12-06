@@ -8,6 +8,10 @@
   Polars Series also open there as one-column tables; they previously opened in
   the tree view.
 
+- Arrow Datasets, Arrow dplyr queries, and Polars LazyFrames open in the
+  sequential viewer. Their query starts running when the view is opened, and
+  rows are read as the viewer loads more pages.
+
 # jdv 0.1.0
 
 - Initial release.

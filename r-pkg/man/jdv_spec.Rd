@@ -1512,10 +1512,14 @@ jdv_close(id = NULL)
 }\if{html}{\out{</div>}}
 
 \code{x} may be a data frame, matrix, or another R object. Data frames and
-matrices register as grid views. Arrow Table, RecordBatch, and
-RecordBatchReader objects, \code{nanoarrow_array_stream} pointers, and Polars
-DataFrame and Series objects register as forward-only Arrow grid views. A
-Polars Series is shown as a one-column table. Arrow objects and Polars
+matrices register as grid views. Arrow Table, RecordBatch, RecordBatchReader,
+and Dataset objects, Arrow dplyr queries, \code{nanoarrow_array_stream} pointers,
+and Polars DataFrame, Series, and LazyFrame objects register as forward-only
+Arrow grid views. A Polars Series is shown as a one-column table. Lazy
+sources (Arrow datasets and queries and Polars LazyFrames) start running
+their query when they are registered; classifying them for a view does not
+run it. A LazyFrame runs on the Polars streaming engine and preserves the
+query's output order where the query defines one. Arrow objects and Polars
 objects export their stream through the arrow and polars packages without
 nanoarrow. Polars objects are exported with the oldest Polars compatibility
 level. \code{nanoarrow_array_stream} pointers use the optional nanoarrow producer

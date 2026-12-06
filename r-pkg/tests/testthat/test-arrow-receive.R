@@ -103,6 +103,65 @@ test_that("an unavailable producer package is reported as unsupported", {
   expect_snapshot(error = TRUE, .jdv_sequential_acquire(polars_object))
 })
 
+test_that("Arrow datasets and dplyr queries run when they are registered", {
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("dplyr")
+  local_mocked_bindings(
+    .jdv_is_installed = function(package) {
+      package != "nanoarrow" && requireNamespace(package, quietly = TRUE)
+    },
+    .package = "jdv"
+  )
+  path <- withr::local_tempfile(fileext = ".parquet")
+  arrow::write_parquet(data.frame(id = 1:3), path)
+  dataset <- arrow::open_dataset(path)
+  objects <- list(dataset = dataset, query = dplyr::filter(dataset, id > 1L))
+  expected <- list(dataset = 1:3, query = 2:3)
+  for (name in names(objects)) {
+    expect_identical(jdv_source(objects[[name]])$access, "sequential")
+    view <- register_view(objects[[name]])
+    expect_identical(read_arrow_view(view)$id, expected[[name]], label = name)
+    .jdv_close_internal(view$id)
+  }
+  expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
+})
+
+test_that("Polars LazyFrames run when they are registered", {
+  skip_if_not_installed("polars")
+  skip_if_not_installed("arrow")
+  lazy_frame <- polars::pl$LazyFrame(id = 1:3)$filter(polars::pl$col("id") > 1L)
+  # The lazy frame exporter was added in polars 2.0.0.
+  skip_if(
+    is.null(.jdv_polars_exporter(lazy_frame)),
+    "polars cannot export lazy frames"
+  )
+  local_mocked_bindings(
+    .jdv_is_installed = function(package) {
+      package != "nanoarrow" && requireNamespace(package, quietly = TRUE)
+    },
+    .package = "jdv"
+  )
+  expect_identical(jdv_source(lazy_frame)$access, "sequential")
+  view <- register_view(lazy_frame)
+  expect_identical(read_arrow_view(view)$id, 2:3)
+  .jdv_close_internal(view$id)
+
+  # Classification does not run the query, which would fail to read the file;
+  # registration runs it, and the failed export leaves no stream behind.
+  missing <- polars::pl$scan_parquet(tempfile(fileext = ".parquet"))
+  expect_identical(jdv_source(missing)$access, "sequential")
+  expect_snapshot(
+    error = TRUE,
+    register_view(missing),
+    # The message comes from the operating system through polars.
+    transform = function(lines) {
+      lines <- sub("Error.*:$", "Error:", lines)
+      sub("! .*", "! <polars error>", lines)
+    }
+  )
+  expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
+})
+
 test_that("Polars without the internal exporter is unsupported", {
   skip_if_not_installed("polars")
   local_mocked_bindings(
