@@ -14,6 +14,22 @@
       Error:
       ! Sequential views require the optional nanoarrow package.
 
+---
+
+    Code
+      .jdv_sequential_acquire(polars_object)
+    Condition
+      Error:
+      ! Viewing Polars data requires the polars package, which is not available.
+
+# Polars without the internal exporter is unsupported
+
+    Code
+      .jdv_sequential_acquire(frame)
+    Condition
+      Error:
+      ! polars <version> cannot export data to jdv. Install a newer version of polars.
+
 # stream receivers own and release what the producer wrote
 
     Code

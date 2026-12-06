@@ -1569,15 +1569,18 @@
 #' `x` may be a data frame, matrix, or another R object. Data frames and
 #' matrices register as grid views. Arrow Table, RecordBatch, and
 #' RecordBatchReader objects, `nanoarrow_array_stream` pointers, and Polars
-#' DataFrame objects register as forward-only Arrow grid views. Arrow objects
-#' export their stream through the arrow package without nanoarrow; the other
-#' sequential sources use the optional nanoarrow producer adapter. When the
-#' package an adapter needs is unavailable, registration fails with the
-#' `unsupported` error code and names that package. Their `mode` and `collation`
-#' arguments do not change sequential access. Other objects use the tree view by
-#' default. [jdv_register()] returns `list(id, generation)` and does not open a
-#' socket. Its `view/open` message, and every other notification, is queued; see
-#' the Notification delivery section.
+#' DataFrame and Series objects register as forward-only Arrow grid views. A
+#' Polars Series is shown as a one-column table. Arrow objects and Polars
+#' objects export their stream through the arrow and polars packages without
+#' nanoarrow. Polars objects are exported with the oldest Polars compatibility
+#' level. `nanoarrow_array_stream` pointers use the optional nanoarrow producer
+#' adapter. When the package an adapter needs is unavailable, or the installed
+#' polars cannot export a stream, registration fails with the `unsupported`
+#' error code and names that package. Their `mode` and `collation` arguments do
+#' not change sequential access. Other objects use the tree view by default.
+#' [jdv_register()] returns `list(id, generation)` and does not open a socket.
+#' Its `view/open` message, and every other notification, is queued; see the
+#' Notification delivery section.
 #'
 #' [jdv_view()] registers the view, opens the local connection on first use
 #' (unless [jdv_connect()] already did), sends `hello` on a new connection, then

@@ -4,10 +4,25 @@
   requireNamespace(package, quietly = TRUE)
 }
 
+# polars has no public API that writes a C stream to a given address, so this
+# uses the internal exporter of the struct Series that polars itself uses in
+# as_nanoarrow_array_stream(). Returns NULL when that exporter cannot be
+# found; conversion errors are not caught.
+.jdv_polars_exporter <- function(x) {
+  series <- polars::as_polars_series(x)
+  tryCatch(
+    {
+      export <- series$`_s`$to_arrow_c_stream
+      if (is.function(export)) export
+    },
+    error = function(e) NULL
+  )
+}
+
 # A sequential view owns only its moved C stream and logical descriptors.
-# Known Arrow producers export directly into a jdv receiver so that the optional
-# nanoarrow package is needed only for its own streams and the remaining
-# adapters. The route is chosen before export because readers are consumed.
+# Arrow and polars objects export directly into a jdv receiver, so the optional
+# nanoarrow package is needed only for its own streams. The route is chosen
+# before export because readers are consumed.
 .jdv_sequential_acquire <- function(x) {
   if (inherits(x, c("RecordBatchReader", "ArrowTabular"))) {
     if (!.jdv_is_installed("arrow")) {
@@ -22,6 +37,32 @@
       arrow::as_record_batch_reader(x)
     }
     return(.jdv_stream_receive(function(receiver) reader$export_to_c(receiver)))
+  }
+  if (inherits(x, c("polars_data_frame", "polars_series"))) {
+    if (!.jdv_is_installed("polars")) {
+      query_error(
+        "unsupported",
+        "Viewing Polars data requires the polars package, which is not available."
+      )
+    }
+    # A Series is shown as a one-column table.
+    if (inherits(x, "polars_series")) {
+      x <- x$to_frame()
+    }
+    export <- .jdv_polars_exporter(x)
+    if (is.null(export)) {
+      query_error(
+        "unsupported",
+        paste0(
+          "polars ",
+          getNamespaceVersion("polars"),
+          " cannot export data to jdv. Install a newer version of polars."
+        )
+      )
+    }
+    return(.jdv_stream_receive(function(receiver) {
+      export(receiver, polars_compat_level = "oldest")
+    }))
   }
   if (!.jdv_is_installed("nanoarrow")) {
     query_error(
