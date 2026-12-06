@@ -1475,8 +1475,8 @@
 #' text round-trips to the source double with correctly rounded parsers.
 #' Negative zero is written as `0`, without its sign.
 #'
-#' Each adapter obtains the schema during registration without advancing the
-#' stream, then transfers stream ownership to the native layer. Close,
+#' During registration the native layer takes ownership of the stream from the
+#' adapter, then obtains the schema without advancing the stream. Close,
 #' replacement, eviction, parent cascade, namespace unload, and producer
 #' disconnection release the stream and any carried batch exactly once. A
 #' release callback may execute R code; registry identity and generation are

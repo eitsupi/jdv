@@ -95,6 +95,16 @@ test_that("stream receivers own and release what the producer wrote", {
     expect_identical(owner$counts()[[4L]], 0L)
     expect_snapshot(error = TRUE, .Call(init, kept, 0L, 0L, NULL))
 
+    # A cleanup requested during export is deferred, and the new stream is
+    # released instead of being registered.
+    expect_snapshot(error = TRUE, {
+      .jdv_stream_receive(function(receiver) {
+        write(receiver)
+        .jdv_stream_cleanup()
+      })
+    })
+    expect_identical(owner$counts()[[4L]], 0L)
+
     expect_identical(owner$counts()[[4L]], 0L)
     expect_equal(unname(.jdv_stream_status()), c(0L, 0L, 0L, 0L))
   })

@@ -53,3 +53,14 @@
       Error:
       ! fixture destination must be empty
 
+---
+
+    Code
+      .jdv_stream_receive(function(receiver) {
+        write(receiver)
+        .jdv_stream_cleanup()
+      })
+    Condition
+      Error:
+      ! Arrow cleanup was requested during this operation.
+
