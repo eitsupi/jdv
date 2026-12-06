@@ -20,7 +20,9 @@ track_register <- function(value, env, name = "x", ...) {
   )
 }
 
-track_methods <- function() notification_methods(jdv_notifications())
+track_methods <- function() {
+  notification_methods(jdv_notifications())
+}
 
 test_that("binding helpers read without evaluating and report status", {
   env <- new.env()

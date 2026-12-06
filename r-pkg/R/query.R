@@ -287,7 +287,9 @@ query_dispose <- function(holder) {
   invisible(NULL)
 }
 
-.jdv_cache_token <- function(name, key) paste(name, key, sep = "\034")
+.jdv_cache_token <- function(name, key) {
+  paste(name, key, sep = "\034")
+}
 
 .jdv_cache_estimate <- function(value, cap, depth = 0L) {
   if (depth > 8L) {

@@ -8,7 +8,7 @@
   ) {
     stop("Expected a nanoarrow_array_stream pointer.", call. = FALSE)
   }
-  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
+  if (!.jdv_is_installed("nanoarrow")) {
     stop(
       "Stream export requires the optional nanoarrow package.",
       call. = FALSE
@@ -26,6 +26,23 @@
   export(stream, exported)
   .jdv_assert_active()
   token <- .Call(C_jdv_arrow_move, exported)
+  .jdv_assert_active()
+  token
+}
+
+# `export` receives an empty ArrowArrayStream pointer (an external pointer
+# without a class) and must write one stream into it. The pointer is valid only
+# during the call, and the native operation releases a partially written stream
+# when export fails.
+.jdv_stream_receive <- function(export) {
+  .jdv_assert_active()
+  if (.Call(C_jdv_arrow_status)[["busy"]] != 0L) {
+    stop(
+      "Arrow stream registration is unavailable during a producer callback.",
+      call. = FALSE
+    )
+  }
+  token <- .Call(C_jdv_arrow_receive, export)
   .jdv_assert_active()
   token
 }
@@ -99,7 +116,9 @@
 }
 
 # Low-level cleanup remains callable by namespace teardown.
-.jdv_stream_cleanup <- function() invisible(.Call(C_jdv_arrow_cleanup))
+.jdv_stream_cleanup <- function() {
+  invisible(.Call(C_jdv_arrow_cleanup))
+}
 
 .jdv_stream_status <- function() {
   .jdv_assert_active()

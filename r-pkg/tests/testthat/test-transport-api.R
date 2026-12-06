@@ -1620,7 +1620,9 @@ local({
         paste0(host$result, c(".eof", ".tmp"))
       ))
     }
-    host$wait_ready <- function() wait_for_file(host$ready)
+    host$wait_ready <- function() {
+      wait_for_file(host$ready)
+    }
     host
   }
 
@@ -1971,7 +1973,9 @@ local({
     )
 
     # A formal argument is its own binding, not the caller's variable.
-    show <- function(x) jdv_view(x, title = "formal")
+    show <- function(x) {
+      jdv_view(x, title = "formal")
+    }
     formal_id <- show(df)
     formal <- get(formal_id, envir = .jdv_state$entries, inherits = FALSE)
     expect_false(identical(.Call(C_jdv_weakref_key, formal$track_ref), outer))

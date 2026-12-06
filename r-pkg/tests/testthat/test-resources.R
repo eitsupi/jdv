@@ -45,7 +45,9 @@ res_rpc <- function(method, params = NULL, id = "res-1") {
   .jdv_json_parse(jdv_rpc(.jdv_json_encode(request)))
 }
 
-res_children <- function(...) res_rpc("resources/children", list(...))
+res_children <- function(...) {
+  res_rpc("resources/children", list(...))
+}
 
 # Every child of the root, paging through next_offset.
 res_all <- function(limit = 500) {
@@ -76,7 +78,9 @@ res_by_label <- function(children = res_mine()) {
   stats::setNames(children, vapply(children, `[[`, "", "label"))
 }
 
-res_text <- function(x) paste(unlist(x), collapse = " ")
+res_text <- function(x) {
+  paste(unlist(x), collapse = " ")
+}
 
 res_methods <- function(messages = jdv_notifications()) {
   notification_methods(messages)
@@ -263,7 +267,9 @@ test_that("children are ordered by UTF-8 bytes in every locale", {
     "jdvres_é",
     "jdvres_あ"
   )
-  labels <- function() vapply(res_mine(), `[[`, "", "label")
+  labels <- function() {
+    vapply(res_mine(), `[[`, "", "label")
+  }
   expect_identical(enc2utf8(labels()), expected)
   old <- Sys.getlocale("LC_COLLATE")
   on.exit(Sys.setlocale("LC_COLLATE", old), add = TRUE)
@@ -316,7 +322,9 @@ test_that("paging reports totals and the next offset", {
 
 test_that("invalid paging parameters and nodes are rejected", {
   res_session()
-  code <- function(...) res_children(...)$error$code
+  code <- function(...) {
+    res_children(...)$error$code
+  }
   expect_identical(code(limit = 0), "invalid_request")
   expect_identical(code(limit = 501), "invalid_request")
   expect_identical(code(limit = 1.5), "invalid_request")

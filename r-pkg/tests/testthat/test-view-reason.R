@@ -121,7 +121,9 @@ child_title <- function(view, path) {
   response$result
 }
 
-index_step <- function(i) list(type = "index", index = i)
+index_step <- function(i) {
+  list(type = "index", index = i)
+}
 
 test_that("child titles are built from the parent title and the path", {
   skip_if_not_installed("withr")
@@ -136,7 +138,9 @@ test_that("child titles are built from the parent title and the path", {
   )
   attr(x, "note") <- list(1)
   view <- jdv_register(x, title = "x")
-  title_at <- function(...) child_title(view, list(...))$title
+  title_at <- function(...) {
+    child_title(view, list(...))$title
+  }
 
   expect_identical(title_at(index_step(1)), "x$a")
   expect_identical(title_at(index_step(2)), "x[[2]]")

@@ -23,7 +23,9 @@
 
 # Whether `jdv.resources` leaves the resource tree enabled. Only a single
 # `FALSE` disables it.
-.jdv_resources_option <- function() !isFALSE(getOption("jdv.resources", TRUE))
+.jdv_resources_option <- function() {
+  !isFALSE(getOption("jdv.resources", TRUE))
+}
 
 # A binding name as valid UTF-8, or NULL when it is not.
 .jdv_resource_utf8 <- function(name) {

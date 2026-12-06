@@ -162,6 +162,7 @@ JDV_WRAP_1(jdv_entry_weakref_key, C_jdv_weakref_key)
 JDV_WRAP_2(jdv_entry_binding_read, C_jdv_binding_read)
 
 JDV_WRAP_1(jdv_entry_arrow_move, C_jdv_arrow_move)
+JDV_WRAP_1(jdv_entry_arrow_receive, C_jdv_arrow_receive)
 JDV_WRAP_1(jdv_entry_arrow_schema, C_jdv_arrow_schema)
 JDV_WRAP_1(jdv_entry_arrow_next, C_jdv_arrow_next)
 JDV_WRAP_1(jdv_entry_arrow_close, C_jdv_arrow_close)
@@ -173,6 +174,7 @@ JDV_WRAP_3(jdv_entry_arrow_page, C_jdv_arrow_page)
 
 static const R_CallMethodDef CallEntries[] = {
     {"C_jdv_arrow_move", (DL_FUNC)&jdv_entry_arrow_move, 1},
+    {"C_jdv_arrow_receive", (DL_FUNC)&jdv_entry_arrow_receive, 1},
     {"C_jdv_arrow_schema", (DL_FUNC)&jdv_entry_arrow_schema, 1},
     {"C_jdv_arrow_next", (DL_FUNC)&jdv_entry_arrow_next, 1},
     {"C_jdv_arrow_close", (DL_FUNC)&jdv_entry_arrow_close, 1},

@@ -1475,9 +1475,9 @@
 #' text round-trips to the source double with correctly rounded parsers.
 #' Negative zero is written as `0`, without its sign.
 #'
-#' The nanoarrow adapter obtains the schema during registration without
-#' advancing the stream, then transfers stream ownership to the native layer.
-#' Close, replacement, eviction, parent cascade, namespace unload, and producer
+#' During registration the native layer takes ownership of the stream from the
+#' adapter, then obtains the schema without advancing the stream. Close,
+#' replacement, eviction, parent cascade, namespace unload, and producer
 #' disconnection release the stream and any carried batch exactly once. A
 #' release callback may execute R code; registry identity and generation are
 #' checked again before publishing a result. Releases requested inside an active
@@ -1567,14 +1567,17 @@
 #' ```
 #'
 #' `x` may be a data frame, matrix, or another R object. Data frames and
-#' matrices register as grid views. Arrow Table and RecordBatchReader objects,
-#' `nanoarrow_array_stream` pointers, and Polars DataFrame objects register as
-#' forward-only Arrow grid views through the optional nanoarrow producer
-#' adapter. Their `mode` and `collation` arguments do not change sequential
-#' access. Other objects use the tree view by default. [jdv_register()] returns
-#' `list(id, generation)` and does not open a socket. Its `view/open` message,
-#' and every other notification, is queued; see the Notification delivery
-#' section.
+#' matrices register as grid views. Arrow Table, RecordBatch, and
+#' RecordBatchReader objects, `nanoarrow_array_stream` pointers, and Polars
+#' DataFrame objects register as forward-only Arrow grid views. Arrow objects
+#' export their stream through the arrow package without nanoarrow; the other
+#' sequential sources use the optional nanoarrow producer adapter. When the
+#' package an adapter needs is unavailable, registration fails with the
+#' `unsupported` error code and names that package. Their `mode` and `collation`
+#' arguments do not change sequential access. Other objects use the tree view by
+#' default. [jdv_register()] returns `list(id, generation)` and does not open a
+#' socket. Its `view/open` message, and every other notification, is queued; see
+#' the Notification delivery section.
 #'
 #' [jdv_view()] registers the view, opens the local connection on first use
 #' (unless [jdv_connect()] already did), sends `hello` on a new connection, then

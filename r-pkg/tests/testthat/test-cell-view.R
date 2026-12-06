@@ -19,7 +19,9 @@ local({
   cell <- function(source_row = 0, column = 0) {
     list(kind = "cell", source_row = source_row, column = column)
   }
-  index <- function(i = 1) list(type = "index", index = i)
+  index <- function(i = 1) {
+    list(type = "index", index = i)
+  }
   frame <- function(column) {
     structure(
       list(value = column),
@@ -27,7 +29,9 @@ local({
       row.names = .set_row_names(column_size(column))
     )
   }
-  close <- function(view) .jdv_close_internal(view$id %||% view$view)
+  close <- function(view) {
+    .jdv_close_internal(view$id %||% view$view)
+  }
 
   test_that("drillable schemas use an explicit class allowlist", {
     skip_if_not_installed("vctrs")
@@ -148,10 +152,9 @@ local({
 
   test_that("cell source rows are zero-based source positions", {
     source <- data.frame(key = c(30L, 10L, 20L, 40L))
-    source$payload <- I(lapply(
-      seq_len(nrow(source)),
-      function(i) list(row = 100L + i)
-    ))
+    source$payload <- I(lapply(seq_len(nrow(source)), function(i) {
+      list(row = 100L + i)
+    }))
     root <- register_view(source, mode = "paged")
     on.exit(close(root), add = TRUE)
 

@@ -1,6 +1,29 @@
+# Optional producer packages are checked through this function so that tests
+# can simulate a session where a package is unavailable.
+.jdv_is_installed <- function(package) {
+  requireNamespace(package, quietly = TRUE)
+}
+
 # A sequential view owns only its moved C stream and logical descriptors.
+# Known Arrow producers export directly into a jdv receiver so that the optional
+# nanoarrow package is needed only for its own streams and the remaining
+# adapters. The route is chosen before export because readers are consumed.
 .jdv_sequential_acquire <- function(x) {
-  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
+  if (inherits(x, c("RecordBatchReader", "ArrowTabular"))) {
+    if (!.jdv_is_installed("arrow")) {
+      query_error(
+        "unsupported",
+        "Viewing Arrow data requires the arrow package, which is not available."
+      )
+    }
+    reader <- if (inherits(x, "RecordBatchReader")) {
+      x
+    } else {
+      arrow::as_record_batch_reader(x)
+    }
+    return(.jdv_stream_receive(function(receiver) reader$export_to_c(receiver)))
+  }
+  if (!.jdv_is_installed("nanoarrow")) {
     query_error(
       "unsupported",
       "Sequential views require the optional nanoarrow package."
@@ -10,7 +33,9 @@
   .jdv_stream_move(stream)
 }
 
-.jdv_sequential_open <- function(token) .jdv_stream_open(token)
+.jdv_sequential_open <- function(token) {
+  .jdv_stream_open(token)
+}
 .jdv_sequential_page_row_limit <- function() {
   name <- "jdv.max_page_rows"
   value <- getOption(name, 2000)
@@ -34,7 +59,9 @@
 .jdv_sequential_can_release <- function() {
   .Call(C_jdv_arrow_status)[["busy"]] == 0L
 }
-.jdv_sequential_release_token <- function(token) .Call(C_jdv_arrow_close, token)
+.jdv_sequential_release_token <- function(token) {
+  .Call(C_jdv_arrow_close, token)
+}
 
 .jdv_sequential_flush <- function() {
   if (

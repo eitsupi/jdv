@@ -117,10 +117,9 @@ table_model <- function(x) {
   if (is.null(column_names)) {
     column_names <- rep("", ncol(x))
   }
-  schema <- lapply(
-    seq_along(columns),
-    function(i) column_schema(columns[[i]], column_names[[i]], i - 1L)
-  )
+  schema <- lapply(seq_along(columns), function(i) {
+    column_schema(columns[[i]], column_names[[i]], i - 1L)
+  })
   row_names <- if (is.data.frame(x)) {
     if (.row_names_info(x, type = 1L) > 0L) rownames(x) else NULL
   } else {
@@ -137,13 +136,21 @@ table_model <- function(x) {
 }
 
 #' @noRd
-col_display <- function(x, ...) UseMethod("col_display")
+col_display <- function(x, ...) {
+  UseMethod("col_display")
+}
 #' @noRd
-col_is_na <- function(x, ...) UseMethod("col_is_na")
+col_is_na <- function(x, ...) {
+  UseMethod("col_is_na")
+}
 #' @noRd
-col_values <- function(x, ...) UseMethod("col_values")
+col_values <- function(x, ...) {
+  UseMethod("col_values")
+}
 #' @noRd
-col_sort_key <- function(x, collation = "C", ...) UseMethod("col_sort_key")
+col_sort_key <- function(x, collation = "C", ...) {
+  UseMethod("col_sort_key")
+}
 
 #' @export
 col_display.default <- function(x, ...) {
@@ -162,7 +169,9 @@ col_display.default <- function(x, ...) {
   fun(x, trim = TRUE, justify = "none")
 }
 #' @export
-col_is_na.default <- function(x, ...) is.na(x)
+col_is_na.default <- function(x, ...) {
+  is.na(x)
+}
 #' @export
 col_values.default <- function(x, ...) {
   if (
@@ -196,12 +205,18 @@ col_display.factor <- function(x, ...) {
   value
 }
 #' @export
-col_values.factor <- function(x, ...) as.character(x)
+col_values.factor <- function(x, ...) {
+  as.character(x)
+}
 #' @export
-col_sort_key.factor <- function(x, collation = "C", ...) as.integer(x)
+col_sort_key.factor <- function(x, collation = "C", ...) {
+  as.integer(x)
+}
 
 #' @export
-col_values.character <- function(x, ...) if (is.object(x)) NULL else x
+col_values.character <- function(x, ...) {
+  if (is.object(x)) NULL else x
+}
 #' @export
 col_sort_key.character <- function(x, collation = "C", ...) {
   if (!is.object(x) && collation == "C") dense_key(x) else xtfrm(x)
@@ -212,9 +227,13 @@ dense_key <- function(x) {
 }
 
 #' @export
-col_values.difftime <- function(x, ...) as.double(unclass(x))
+col_values.difftime <- function(x, ...) {
+  as.double(unclass(x))
+}
 #' @export
-col_sort_key.difftime <- function(x, collation = "C", ...) as.double(unclass(x))
+col_sort_key.difftime <- function(x, collation = "C", ...) {
+  as.double(unclass(x))
+}
 
 #' @export
 col_values.Date <- function(x, ...) {
@@ -222,7 +241,9 @@ col_values.Date <- function(x, ...) {
   pad_iso_year(format.Date(canonical, format = "%Y-%m-%d"))
 }
 #' @export
-col_sort_key.Date <- function(x, collation = "C", ...) as.numeric(unclass(x))
+col_sort_key.Date <- function(x, collation = "C", ...) {
+  as.numeric(unclass(x))
+}
 
 .jdv_iso_fraction <- function(x) {
   result <- rep("", length(x))
@@ -314,9 +335,13 @@ col_values.POSIXct <- function(x, ...) {
   result
 }
 #' @export
-col_values.POSIXlt <- function(x, ...) col_values.POSIXct(as.POSIXct.POSIXlt(x))
+col_values.POSIXlt <- function(x, ...) {
+  col_values.POSIXct(as.POSIXct.POSIXlt(x))
+}
 #' @export
-col_sort_key.POSIXct <- function(x, collation = "C", ...) as.numeric(unclass(x))
+col_sort_key.POSIXct <- function(x, collation = "C", ...) {
+  as.numeric(unclass(x))
+}
 #' @export
 col_sort_key.POSIXlt <- function(x, collation = "C", ...) {
   as.numeric(as.POSIXct.POSIXlt(x))
@@ -592,11 +617,9 @@ column_extract <- function(
       } else {
         col_display
       }
-      value <- compute(
-        channel,
-        function() display_fun(x),
-        function(v) is.character(v) && plain(v)
-      )
+      value <- compute(channel, function() display_fun(x), function(v) {
+        is.character(v) && plain(v)
+      })
       if (!is.null(value)) {
         value[is.na(value)] <- "NA"
       }
@@ -619,11 +642,9 @@ column_extract <- function(
       } else {
         col_is_na
       }
-      data$na <- compute(
-        channel,
-        function() na_fun(x),
-        function(v) is.logical(v) && plain(v) && !anyNA(v)
-      )
+      data$na <- compute(channel, function() na_fun(x), function(v) {
+        is.logical(v) && plain(v) && !anyNA(v)
+      })
     } else if (channel == "values" && !structural && schema$type != "other") {
       value <- compute(channel, function() col_values(x), function(v) {
         expected <- switch(
@@ -670,11 +691,9 @@ column_extract <- function(
       data$sortKey <- value
     } else if (channel == "text" && !structural) {
       if (schema$type %in% c("string", "factor") && schema$filterable) {
-        data$text <- compute(
-          channel,
-          function() col_values(x),
-          function(v) is.character(v) && plain(v)
-        )
+        data$text <- compute(channel, function() col_values(x), function(v) {
+          is.character(v) && plain(v)
+        })
         if (is.null(data$text)) schema$filterable <- FALSE
       }
     }

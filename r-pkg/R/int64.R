@@ -1,6 +1,8 @@
 #' @export
 #' @noRd
-col_values.integer64 <- function(x, ...) .Call(C_jdv_int64_values, x)
+col_values.integer64 <- function(x, ...) {
+  .Call(C_jdv_int64_values, x)
+}
 
 #' @export
 #' @noRd
@@ -24,7 +26,9 @@ col_display.integer64 <- function(x, ...) {
 
 #' @export
 #' @noRd
-col_is_na.integer64 <- function(x, ...) .Call(C_jdv_int64_is_na, x)
+col_is_na.integer64 <- function(x, ...) {
+  .Call(C_jdv_int64_is_na, x)
+}
 
 #' @export
 #' @noRd
@@ -42,7 +46,9 @@ int64_order <- function(x, decreasing = FALSE) {
 # -9223372036854775808 is reserved for NA and cannot be queried.
 # Numeric coercion, missing queries, and reversed bounds are errors.
 # Both bounds are inclusive; missing rows never match.
-int64_eq <- function(x, value) .Call(C_jdv_int64_eq, x, value)
+int64_eq <- function(x, value) {
+  .Call(C_jdv_int64_eq, x, value)
+}
 
 int64_between <- function(x, lower, upper) {
   .Call(C_jdv_int64_between, x, lower, upper)

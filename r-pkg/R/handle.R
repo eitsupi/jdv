@@ -14,7 +14,9 @@
   )
 }
 
-.jdv_handle_finalizer <- function(object) .jdv_handle_close_state(object$state)
+.jdv_handle_finalizer <- function(object) {
+  .jdv_handle_close_state(object$state)
+}
 
 .jdv_handle_wrapper <- function(state, parent = NULL) {
   handle <- new.env(parent = emptyenv())

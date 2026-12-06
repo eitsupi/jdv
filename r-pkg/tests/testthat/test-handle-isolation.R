@@ -12,10 +12,9 @@ handle_registry_snapshot <- function() {
   })
   names(details) <- entries
   titles <- ls(.jdv_state$titles, all.names = TRUE)
-  title_map <- lapply(
-    titles,
-    function(title) get(title, envir = .jdv_state$titles, inherits = FALSE)
-  )
+  title_map <- lapply(titles, function(title) {
+    get(title, envir = .jdv_state$titles, inherits = FALSE)
+  })
   names(title_map) <- titles
   list(
     entries = details,

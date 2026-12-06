@@ -73,6 +73,8 @@ with_arrow_owner <- function(code) {
     producers[[length(producers) + 1L]] <<- pointer
     pointer
   }
-  counts <- function() .Call(symbols$owner_counts)
+  counts <- function() {
+    .Call(symbols$owner_counts)
+  }
   code(list(path = output, symbols = symbols, stream = stream, counts = counts))
 }

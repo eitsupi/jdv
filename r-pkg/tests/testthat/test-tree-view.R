@@ -102,9 +102,15 @@ local({
   test_that(
     "tree traversal does not dispatch classed list methods or force bindings",
     {
-      `[[.jdvExplosive` <- function(x, i, ...) stop("[[ dispatched")
-      length.jdvExplosive <- function(x) stop("length dispatched")
-      format.jdvExplosive <- function(x, ...) stop("format dispatched")
+      `[[.jdvExplosive` <- function(x, i, ...) {
+        stop("[[ dispatched")
+      }
+      length.jdvExplosive <- function(x) {
+        stop("length dispatched")
+      }
+      format.jdvExplosive <- function(x, ...) {
+        stop("format dispatched")
+      }
       value <- structure(list(child = 1:2), class = "jdvExplosive")
       root <- register_view(value)
       on.exit(.jdv_close_internal(root$id), add = TRUE)
