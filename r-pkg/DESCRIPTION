@@ -53,6 +53,7 @@ Suggests:
     arrow,
     bit64,
     callr,
+    dplyr,
     hms,
     jsonlite,
     methods,

@@ -24,8 +24,9 @@
     if (is.null(export)) {
       return(NULL)
     }
-    # The streaming engine produces batches as the query runs. Row order is
-    # kept so that the view matches what collect() returns.
+    # The streaming engine produces batches as the query runs. Order is
+    # maintained so that the view follows the query's output order where the
+    # query defines one.
     return(function(receiver) {
       export(
         receiver,

@@ -22,6 +22,14 @@
       Error:
       ! Viewing Polars data requires the polars package, which is not available.
 
+# Polars LazyFrames run when they are registered
+
+    Code
+      register_view(missing)
+    Condition
+      Error:
+      ! <polars error>
+
 # Polars without the internal exporter is unsupported
 
     Code
