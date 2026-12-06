@@ -148,7 +148,7 @@ test_that("Polars LazyFrames run when they are registered", {
 
   # Classification does not run the query, which would fail to read the file;
   # registration runs it, and the failed export leaves no stream behind.
-  missing <- polars::pl$scan_parquet(file.path(tempdir(), "missing.parquet"))
+  missing <- polars::pl$scan_parquet(tempfile(fileext = ".parquet"))
   expect_identical(jdv_source(missing)$access, "sequential")
   expect_snapshot(
     error = TRUE,
