@@ -213,6 +213,13 @@
     state <- "embedded"
   }
   live <- state %in% c("connected", "closing")
+  # The session id is the one of the hello that started the current session.
+  session <- if (
+    identical(owner, "embedded") ||
+      (identical(owner, "transport") && isTRUE(.jdv_state$transport_hello))
+  ) {
+    .jdv_state$session_id
+  }
   list(
     state = state,
     connected = identical(state, "connected"),
@@ -221,7 +228,8 @@
     address = if (identical(state, "connected")) {
       .jdv_state$transport_address
     },
-    last_disconnect_reason = .jdv_state$last_disconnect_reason
+    last_disconnect_reason = .jdv_state$last_disconnect_reason,
+    session = session
   )
 }
 
@@ -445,11 +453,17 @@
 # created; changing `jdv.resources` later does not change a running session.
 .jdv_hello <- function(limits = .jdv_state$transport_limits) {
   .jdv_state$session_counter <- .jdv_state$session_counter + 1L
+  .jdv_state$session_id <- paste0(
+    "r-",
+    Sys.getpid(),
+    "-",
+    .jdv_state$session_counter
+  )
   .jdv_state$resources <- .jdv_resources_option()
   .jdv_resources_release()
   params <- list(
     protocol = 1L,
-    session = paste0("r-", Sys.getpid(), "-", .jdv_state$session_counter),
+    session = .jdv_state$session_id,
     producer = list(
       name = "jdv",
       version = as.character(utils::packageVersion("jdv")),
@@ -531,6 +545,9 @@
 #'     ([jdv_disconnect()]), `"last_view_closed"`, `"peer_closed"`,
 #'     `"send_failed"`, `"register_failed"`, `"notification_overflow"`, and
 #'     `"unloaded"`.
+#'   * `session`: the `session` id of the current session's `hello`, or `NULL`
+#'     when no session has sent one. Each session gets a new id, so a host can
+#'     tell whether the session it started is still the current one.
 #' @details
 #' A connection opened implicitly by [jdv_view()] is closed after its last view
 #' is closed. Calling [jdv_connect()] while such a connection is open promotes

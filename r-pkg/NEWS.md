@@ -4,6 +4,9 @@
   extension, receive binary responses. It returns the JSON response header and
   the raw Arrow IPC body of a `stream/next` page, which `jdv_rpc()` cannot
   return.
+- `jdv_connection()` now reports the `session` id of the current session, as
+  sent in its `hello`. A host can use it to tell whether the session it started
+  is still the current one.
 
 # jdv 0.1.1
 

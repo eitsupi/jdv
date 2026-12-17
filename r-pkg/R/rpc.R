@@ -23,6 +23,7 @@
   state$transport_close_reason <- NULL
   state$last_disconnect_reason <- NULL
   state$session_counter <- 0L
+  state$session_id <- NULL
   state$resources <- FALSE
   state$transport_task_callback <- NULL
   state$track_task_callback <- NULL
