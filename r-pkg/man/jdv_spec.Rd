@@ -1434,7 +1434,9 @@ release callback may execute R code; registry identity and generation are
 checked again before publishing a result. Releases requested inside an active
 producer callback are deferred until that callback finishes. The synchronous
 \code{\link[=jdv_rpc]{jdv_rpc()}} API rejects \code{stream/next} before consuming the producer; the
-local transport uses its private binary-capable entry point.
+binary-capable \code{\link[=jdv_rpc_response]{jdv_rpc_response()}} API exposes the JSON response header and
+raw body to embedding hosts. The local transport uses the same page producer
+and writes its own wire framing.
 
 R producer budgets, page retries, and interruption behavior are described in
 the following implementation notes.

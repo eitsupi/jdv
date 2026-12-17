@@ -1,5 +1,10 @@
 # jdv (development version)
 
+- New `jdv_rpc_response()` lets an embedding host, such as a Jupyter kernel
+  extension, receive binary responses. It returns the JSON response header and
+  the raw Arrow IPC body of a `stream/next` page, which `jdv_rpc()` cannot
+  return.
+
 # jdv 0.1.1
 
 - `jdv_view()` now supports objects from the arrow and polars packages without

@@ -929,7 +929,8 @@ jdv_json_object <- function(x = list()) {
 #' access, sorting, or filtering. The mode and collation arguments apply to
 #' ordinary R tables. Closing or replacing a view releases its stream and any
 #' retained batch. A string call to [jdv_rpc()] cannot consume a sequential
-#' page; those pages require the viewer binary transport.
+#' page. Use [jdv_rpc_response()] in an embedding host or the built-in viewer
+#' transport to receive those pages.
 #'
 #' Re-registering a title that is still active reuses its view ID and increments
 #' its generation. Closing that view removes the title association, so a later
@@ -1611,6 +1612,12 @@ jdv_register <- function(
     return(.jdv_resources_request(method, params))
   }
   if (method == "stream/next") {
+    if (!is.character(request_id)) {
+      query_error(
+        "invalid_request",
+        "stream/next requires a string request id."
+      )
+    }
     .jdv_fields(
       params,
       c("view", "generation", "max_rows", "max_bytes"),
@@ -1874,7 +1881,8 @@ jdv_register <- function(
 #' embedding API and remains independent of the transport. Notifications such as
 #' `wake` and `cancel` return `NULL`. The response never carries notifications:
 #' an embedding host takes them with [jdv_notifications()] and delivers them
-#' before the response.
+#' before the response. Use [jdv_rpc_response()] to receive a binary response to
+#' a request such as `stream/next`.
 #'
 #' @section Driving requests from a script:
 #' The event gate dispatches viewer requests only at top level, when
@@ -1908,6 +1916,58 @@ jdv_register <- function(
 #' @export
 jdv_rpc <- function(request = NULL) {
   .jdv_rpc_internal(request, allow_binary = FALSE)
+}
+
+#' Process a viewer request with binary response support
+#'
+#' An embedding host can use this function to dispatch the same requests as
+#' [jdv_rpc()], including `stream/next` for a sequential Arrow view registered
+#' with [jdv_register()]. The host takes pending notifications with
+#' [jdv_notifications()] and delivers them before the response. Use [jdv_rpc()]
+#' with no argument to poll for updates.
+#'
+#' This function is unavailable while the built-in viewer transport owns the
+#' session, because a sequential view must have a single consumer. Unlike
+#' [jdv_rpc()], it can advance an Arrow stream.
+#'
+#' A `stream/next` response consumes its page from the producer before this
+#' function returns, and jdv keeps no copy. The host is responsible for
+#' delivering the header and body, or for keeping the page until the viewer has
+#' received it; a page that the host drops cannot be requested again, and the
+#' next request returns the following page. Do not retry a `stream/next` request
+#' automatically. As the built-in viewer host does, an embedding host should
+#' also validate the request before calling this function: a single row larger
+#' than `max_bytes` fails the stream for good, and host-only parameters such as
+#' `after_page` are rejected.
+#'
+#' @param request One JSON request string. A request that can return a binary
+#'   body, such as `stream/next`, must use a string request id; a numeric id is
+#'   rejected before the producer is consulted.
+#' @return
+#' `NULL` when there is no response, otherwise a list with `header` (one JSON
+#' response string without a newline) and `body` (a raw vector for a binary
+#' response, or `NULL` for an ordinary response or error). A binary response can
+#' have an empty raw body. The header describes the body in `result.transfer`,
+#' as in [jdv_spec]. The host is responsible for carrying the header and body
+#' over its transport.
+#' @export
+jdv_rpc_response <- function(request) {
+  .jdv_assert_active()
+  if (is.null(request)) {
+    jdv_abort("invalid_argument", "Expected a JSON request string.")
+  }
+  if (identical(.jdv_session_owner(), "transport")) {
+    jdv_abort("in_use", "The viewer transport owns this session.")
+  }
+
+  response <- .jdv_rpc_internal(request, allow_binary = TRUE)
+  if (is.null(response)) {
+    return(NULL)
+  }
+  if (inherits(response, "jdv_binary_packet")) {
+    return(list(header = response$header, body = response$payload))
+  }
+  list(header = response, body = NULL)
 }
 
 .jdv_rpc_internal <- function(request = NULL, allow_binary = FALSE) {
