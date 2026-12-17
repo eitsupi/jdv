@@ -114,3 +114,100 @@ test_that("session ids are not reused after jdv is loaded again", {
   expect_false(identical(jdv_connection()$session, first))
   expect_match(jdv_connection()$session, "^[A-Za-z0-9._:-]{1,128}$")
 })
+
+test_that("rejected stream/next requests do not advance the stream", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("jsonlite")
+  jdv_disconnect()
+  on.exit(jdv_disconnect(), add = TRUE)
+
+  view <- jdv_register(nanoarrow::as_nanoarrow_array_stream(data.frame(
+    value = 1:6
+  )))
+  request <- function(params, extra = "") {
+    sprintf(
+      '{"id":"next","method":"stream/next","params":{%s}%s}',
+      params,
+      extra
+    )
+  }
+  current <- sprintf('"view":"%s","generation":1', view$id)
+  error_code <- function(json) {
+    response <- jdv_rpc_response(json)
+    expect_null(response$body)
+    jsonlite::fromJSON(response$header)$error$code
+  }
+
+  expect_identical(
+    error_code(request(paste0(current, ',"max_rows":2'), ',"deadline":1')),
+    "expired"
+  )
+  expect_identical(
+    error_code(request(sprintf('"view":"%s","generation":2', view$id))),
+    "stale_generation"
+  )
+  expect_identical(
+    error_code(request('"view":"v-missing","generation":1')),
+    "view_not_found"
+  )
+  expect_identical(
+    error_code(request(paste0(current, ',"after_page":-1'))),
+    "invalid_request"
+  )
+  expect_identical(
+    error_code(request(paste0(current, ',"max_rows":0'))),
+    "invalid_request"
+  )
+  expect_identical(
+    error_code(request(paste0(current, ',"max_rows":1000000'))),
+    "invalid_request"
+  )
+  expect_identical(
+    error_code(request(paste0(current, ',"max_bytes":-1'))),
+    "invalid_request"
+  )
+  expect_identical(
+    error_code(request(paste0(current, ',"max_bytes":0'))),
+    "limit_exceeded"
+  )
+
+  page <- jdv_rpc_response(request(paste0(current, ',"max_rows":2')))
+  result <- jsonlite::fromJSON(page$header)$result
+  expect_equal(result$first_row, 0)
+  expect_equal(result$rows_fetched, 2)
+})
+
+test_that("a page is kept when its warnings overflow the response header", {
+  skip_if_not_installed("nanoarrow")
+  skip_if_not_installed("jsonlite")
+  jdv_disconnect()
+  on.exit(jdv_disconnect(), add = TRUE)
+
+  view <- jdv_register(nanoarrow::as_nanoarrow_array_stream(data.frame(
+    value = 1:6
+  )))
+  request <- sprintf(
+    '{"id":"next","method":"stream/next","params":{"view":"%s","generation":1,"max_rows":2}}',
+    view$id
+  )
+  read_page <- .jdv_sequential_next
+  local_mocked_bindings(
+    .jdv_sequential_next = function(entry, params) {
+      for (i in seq_len(200L)) {
+        warning(strrep("\001", 512L))
+      }
+      read_page(entry, params)
+    }
+  )
+  page <- jdv_rpc_response(request)
+  header <- jsonlite::fromJSON(page$header)
+  expect_null(header$error)
+  expect_equal(header$result$first_row, 0)
+  expect_equal(header$result$transfer$byte_length, length(page$body))
+  expect_length(header$warnings, 1L)
+  expect_match(header$warnings, "omitted", fixed = TRUE)
+
+  local_mocked_bindings(.jdv_sequential_next = read_page)
+  following <- jdv_rpc_response(request)
+  expect_equal(jsonlite::fromJSON(following$header)$result$first_row, 2)
+})

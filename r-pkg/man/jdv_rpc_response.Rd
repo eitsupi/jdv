@@ -36,8 +36,29 @@ function returns, and jdv keeps no copy. The host is responsible for
 delivering the header and body, or for keeping the page until the viewer has
 received it; a page that the host drops cannot be requested again, and the
 next request returns the following page. Do not retry a \code{stream/next} request
-automatically. As the built-in viewer host does, an embedding host should
-also validate the request before calling this function: a single row larger
-than \code{max_bytes} fails the stream for good, and host-only parameters such as
-\code{after_page} are rejected.
+automatically.
+
+jdv checks a \code{stream/next} request before it reads from the producer. A
+request is answered with an error, and the stream does not advance, when its
+JSON or id is invalid, its \code{deadline} has passed, its view is unknown or
+closed, its \code{generation} is stale, or its parameters are invalid: an unknown
+parameter (including host-only ones such as \code{after_page}), \code{max_rows} outside
+1 to the page row cap, or a \code{max_bytes} that is not a non-negative safe
+integer. A byte limit of zero, such as \code{max_bytes = 0}, is also rejected
+before reading. The \code{deadline} is checked once, when this function is called;
+a host that queues requests checks it again itself if it wants to drop
+requests that expired in its queue.
+
+Once these checks pass, jdv reads from the producer, and errors can still
+occur. For example, a positive \code{max_bytes} too small for the next row fails
+the stream for good, so a host should not lower \code{max_bytes} below what the
+viewer asked for. A view closed or replaced while the producer was read also
+gives an error, and its page is dropped with the view. Warnings raised while
+reading that do not fit in the response header are replaced by one short
+warning, and the page is still returned.
+
+Everything about the transport stays with the host: one request at a time per
+view, queueing and cancellation (the \code{cancel} notification has no effect
+here, since there is no queue to cancel from), deadlines while queued,
+caching and \code{after_page}, and delivery.
 }
