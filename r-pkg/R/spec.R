@@ -1483,7 +1483,9 @@
 #' checked again before publishing a result. Releases requested inside an active
 #' producer callback are deferred until that callback finishes. The synchronous
 #' [jdv_rpc()] API rejects `stream/next` before consuming the producer; the
-#' local transport uses its private binary-capable entry point.
+#' binary-capable [jdv_rpc_response()] API exposes the JSON response header and
+#' raw body to embedding hosts. The local transport uses the same page producer
+#' and writes its own wire framing.
 #'
 #'
 #'

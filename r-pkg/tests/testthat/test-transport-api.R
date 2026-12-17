@@ -753,7 +753,7 @@ local({
       new_record <- jsonlite::fromJSON(new_result, simplifyVector = FALSE)
       expect_identical(
         new_record$hello$params$session,
-        paste0("r-", Sys.getpid(), "-", counter_before + 2L)
+        paste0(.jdv_state$session_prefix, "-", counter_before + 2L)
       )
       expect_identical(new_record$open$params$generation, 1L)
       expect_identical(new_record$response$id, "preflight-schema-1")

@@ -59,7 +59,8 @@ unknown. They support forward-only pages, not Snapshot/Paged modes, random
 access, sorting, or filtering. The mode and collation arguments apply to
 ordinary R tables. Closing or replacing a view releases its stream and any
 retained batch. A string call to \code{\link[=jdv_rpc]{jdv_rpc()}} cannot consume a sequential
-page; those pages require the viewer binary transport.
+page. Use \code{\link[=jdv_rpc_response]{jdv_rpc_response()}} in an embedding host or the built-in viewer
+transport to receive those pages.
 
 Re-registering a title that is still active reuses its view ID and increments
 its generation. Closing that view removes the title association, so a later

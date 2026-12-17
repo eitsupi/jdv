@@ -1,4 +1,4 @@
-# Binary values are private handler results, never public RPC return values.
+# Binary handlers return an internal result before the RPC header is encoded.
 .jdv_binary_integer <- function(value, name, minimum = 0) {
   value <- query_integer(value, name, minimum)
   if (value >= 2^53) {
@@ -84,9 +84,25 @@
   if (n > raw_cap) {
     query_error("limit_exceeded", "Binary payload exceeds the byte limit.")
   }
-  header <- .jdv_json_encode(
-    .jdv_response(request_id, result = metadata, warnings = warnings),
-    limit = min(64 * 1024, whole_cap - n - 4)
+  encode_header <- function(warnings) {
+    .jdv_json_encode(
+      .jdv_response(request_id, result = metadata, warnings = warnings),
+      limit = min(64 * 1024, whole_cap - n - 4)
+    )
+  }
+  # The page has already been taken from the producer. When the warnings make
+  # the header too large, drop them rather than the page, so that the stream
+  # does not skip rows.
+  header <- tryCatch(
+    encode_header(warnings),
+    jdv_query_error = function(error) {
+      if (!identical(error$code, "limit_exceeded") || !length(warnings)) {
+        stop(error)
+      }
+      encode_header(
+        "Warnings were omitted because they exceed the response header limit."
+      )
+    }
   )
   structure(
     list(header = header, payload = payload),

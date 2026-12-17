@@ -23,6 +23,7 @@
   state$transport_close_reason <- NULL
   state$last_disconnect_reason <- NULL
   state$session_counter <- 0L
+  state$session_id <- NULL
   state$resources <- FALSE
   state$transport_task_callback <- NULL
   state$track_task_callback <- NULL
@@ -929,7 +930,8 @@ jdv_json_object <- function(x = list()) {
 #' access, sorting, or filtering. The mode and collation arguments apply to
 #' ordinary R tables. Closing or replacing a view releases its stream and any
 #' retained batch. A string call to [jdv_rpc()] cannot consume a sequential
-#' page; those pages require the viewer binary transport.
+#' page. Use [jdv_rpc_response()] in an embedding host or the built-in viewer
+#' transport to receive those pages.
 #'
 #' Re-registering a title that is still active reuses its view ID and increments
 #' its generation. Closing that view removes the title association, so a later
@@ -1611,6 +1613,12 @@ jdv_register <- function(
     return(.jdv_resources_request(method, params))
   }
   if (method == "stream/next") {
+    if (!is.character(request_id)) {
+      query_error(
+        "invalid_request",
+        "stream/next requires a string request id."
+      )
+    }
     .jdv_fields(
       params,
       c("view", "generation", "max_rows", "max_bytes"),
@@ -1874,7 +1882,8 @@ jdv_register <- function(
 #' embedding API and remains independent of the transport. Notifications such as
 #' `wake` and `cancel` return `NULL`. The response never carries notifications:
 #' an embedding host takes them with [jdv_notifications()] and delivers them
-#' before the response.
+#' before the response. Use [jdv_rpc_response()] to receive a binary response to
+#' a request such as `stream/next`.
 #'
 #' @section Driving requests from a script:
 #' The event gate dispatches viewer requests only at top level, when
@@ -1908,6 +1917,79 @@ jdv_register <- function(
 #' @export
 jdv_rpc <- function(request = NULL) {
   .jdv_rpc_internal(request, allow_binary = FALSE)
+}
+
+#' Process a viewer request with binary response support
+#'
+#' An embedding host can use this function to dispatch the same requests as
+#' [jdv_rpc()], including `stream/next` for a sequential Arrow view registered
+#' with [jdv_register()]. The host takes pending notifications with
+#' [jdv_notifications()] and delivers them before the response. Use [jdv_rpc()]
+#' with no argument to poll for updates.
+#'
+#' This function is unavailable while the built-in viewer transport owns the
+#' session, because a sequential view must have a single consumer. Unlike
+#' [jdv_rpc()], it can advance an Arrow stream.
+#'
+#' A `stream/next` response consumes its page from the producer before this
+#' function returns, and jdv keeps no copy. The host is responsible for
+#' delivering the header and body, or for keeping the page until the viewer has
+#' received it; a page that the host drops cannot be requested again, and the
+#' next request returns the following page. Do not retry a `stream/next` request
+#' automatically.
+#'
+#' jdv checks a `stream/next` request before it reads from the producer. A
+#' request is answered with an error, and the stream does not advance, when its
+#' JSON or id is invalid, its `deadline` has passed, its view is unknown or
+#' closed, its `generation` is stale, or its parameters are invalid: an unknown
+#' parameter (including host-only ones such as `after_page`), `max_rows` outside
+#' 1 to the page row cap, or a `max_bytes` that is not a non-negative safe
+#' integer. A byte limit of zero, such as `max_bytes = 0`, is also rejected
+#' before reading. The `deadline` is checked once, when this function is called;
+#' a host that queues requests checks it again itself if it wants to drop
+#' requests that expired in its queue.
+#'
+#' Once these checks pass, jdv reads from the producer, and errors can still
+#' occur. For example, a positive `max_bytes` too small for the next row fails
+#' the stream for good, so a host should not lower `max_bytes` below what the
+#' viewer asked for. A view closed or replaced while the producer was read also
+#' gives an error, and its page is dropped with the view. Warnings raised while
+#' reading that do not fit in the response header are replaced by one short
+#' warning, and the page is still returned.
+#'
+#' Everything about the transport stays with the host: one request at a time per
+#' view, queueing and cancellation (the `cancel` notification has no effect
+#' here, since there is no queue to cancel from), deadlines while queued,
+#' caching and `after_page`, and delivery.
+#'
+#' @param request One JSON request string. A request that can return a binary
+#'   body, such as `stream/next`, must use a string request id; a numeric id is
+#'   rejected before the producer is consulted.
+#' @return
+#' `NULL` when there is no response, otherwise a list with `header` (one JSON
+#' response string without a newline) and `body` (a raw vector for a binary
+#' response, or `NULL` for an ordinary response or error). A binary response can
+#' have an empty raw body. The header describes the body in `result.transfer`,
+#' as in [jdv_spec]. The host is responsible for carrying the header and body
+#' over its transport.
+#' @export
+jdv_rpc_response <- function(request) {
+  .jdv_assert_active()
+  if (is.null(request)) {
+    jdv_abort("invalid_argument", "Expected a JSON request string.")
+  }
+  if (identical(.jdv_session_owner(), "transport")) {
+    jdv_abort("in_use", "The viewer transport owns this session.")
+  }
+
+  response <- .jdv_rpc_internal(request, allow_binary = TRUE)
+  if (is.null(response)) {
+    return(NULL)
+  }
+  if (inherits(response, "jdv_binary_packet")) {
+    return(list(header = response$header, body = response$payload))
+  }
+  list(header = response, body = NULL)
 }
 
 .jdv_rpc_internal <- function(request = NULL, allow_binary = FALSE) {

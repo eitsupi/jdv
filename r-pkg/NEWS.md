@@ -1,5 +1,16 @@
 # jdv (development version)
 
+- New `jdv_rpc_response()` lets an embedding host, such as a Jupyter kernel
+  extension, receive binary responses. It returns the JSON response header and
+  the raw Arrow IPC body of a `stream/next` page, which `jdv_rpc()` cannot
+  return.
+- `jdv_connection()` now reports the `session` id of the current session, as
+  sent in its `hello`. A host can use it to tell whether the session it started
+  is still the current one.
+- A `stream/next` page is no longer lost when the warnings raised while reading
+  it do not fit in the response header. The warnings are replaced by a short
+  note, and the page is returned. This also applies to the built-in viewer.
+
 # jdv 0.1.1
 
 - `jdv_view()` now supports objects from the arrow and polars packages without

@@ -1,0 +1,36 @@
+[workspace]
+name = "jdv-jupyterlab"
+description = "JupyterLab preview of the jdv data viewer over Jupyter comms"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+jupyterlab = ">=4.7,<5"
+jupyter_server = ">=2,<3"
+ipykernel = ">=6,<8"
+jupyterlab-plugin-playground = ">=1,<2"
+# Tools to build the xeus-r kernel and install the R packages.
+cmake = ">=3.24"
+make = "*"
+git = "*"
+cxx-compiler = "*"
+c-compiler = "*"
+xeus = ">=6.2"
+xeus-zmq = ">=5,<6"
+nlohmann_json = "*"
+r-base = ">=4.5"
+r-cpp11 = "*"
+r-cli = "*"
+r-jsonlite = "*"
+r-r6 = "*"
+r-rlang = "*"
+r-withr = ">=3"
+r-nanoarrow = "*"
+
+[tasks]
+build-kernel = "bash scripts/build-kernel.sh"
+install-jdv = "R CMD INSTALL --preclean ../r-pkg"
+lab = "bash scripts/lab.sh"
+test-adapter = "Rscript tests/adapter_test.R"
+e2e = "bash scripts/e2e.sh"
