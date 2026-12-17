@@ -27,13 +27,19 @@ const NATIVE_CELLS = [
   // 0: without the extension, JupyterLab closes the comm unanswered.
   ADAPTER + '\nView(data.frame(value = 1:3), "No extension")',
   'stopifnot(identical(suppressMessages(jdv_jupyter_status()), "closed_unanswered"))',
-  // 2: a paged data frame.
+  // 2: another embedded host keeps its session: View() refuses to replace it.
+  "other <- jdv::jdv_register(data.frame(other = 1:2))\n" +
+  "refused <- tryCatch(View(data.frame(value = 1)), jdv_jupyter_in_use = function(e) TRUE)\n" +
+  'stopifnot(isTRUE(refused), identical(jdv::jdv_connection()$owner, "embedded"))\n' +
+  "stopifnot(length(jdv::jdv_notifications()) == 2L)\n" +
+  "jdv::jdv_disconnect()",
+  // 3: a paged data frame.
   'View(data.frame(label = paste0("row", 1:25), value = 1:25), "Native grid")',
-  // 3: an Arrow stream, which replaces the grid.
+  // 4: an Arrow stream, which replaces the grid.
   'View(nanoarrow::as_nanoarrow_array_stream(data.frame(label = c("alpha", "beta"), value = c(11L, 22L))), "Native Arrow")',
-  // 4: the kernel is busy when the viewer asks for its first page.
+  // 5: the kernel is busy when the viewer asks for its first page.
   'View(data.frame(label = paste0("late", 1:3), value = 1:3), "Busy kernel")\nSys.sleep(4)',
-  // 5: the panel of cell 4 has been closed by then.
+  // 6: the panel of cell 5 has been closed by then.
   'stopifnot(identical(jdv_jupyter_status(), "closed"))',
 ];
 const PYTHON_CELLS = [
@@ -273,6 +279,7 @@ Deno.test({
         await openNotebook(page, "native", NATIVE);
         await runCell(page, "native", 0);
         await runCell(page, "native", 1);
+        await runCell(page, "native", 2);
         assertEquals(
           await run(page, "document.querySelectorAll('.jdv-viewer').length"),
           0,
@@ -282,7 +289,7 @@ Deno.test({
         await run(page, `jupyterapp.shell.activateById(native.id)`);
 
         // A paged data frame: two pages.
-        await runCell(page, "native", 2);
+        await runCell(page, "native", 3);
         await until(page, `${viewerText("Native grid")}.includes('row20')`);
         assert(
           !(await run<string>(page, viewerText("Native grid"))).includes(
@@ -296,7 +303,7 @@ Deno.test({
         await until(page, `${viewerText("Native grid")}.includes('row25')`);
 
         // An Arrow stream replaces the grid, whose rows are cleared.
-        await runCell(page, "native", 3);
+        await runCell(page, "native", 4);
         await until(
           page,
           `${viewerText("Native Arrow")}.includes('beta') && ${
@@ -316,7 +323,7 @@ Deno.test({
         );
 
         // A busy kernel: the viewer says so, then gets its page.
-        await runCell(page, "native", 4, false);
+        await runCell(page, "native", 5, false);
         await until(
           page,
           `${viewerText("Busy kernel")}.includes('The kernel is busy')`,
@@ -332,10 +339,10 @@ Deno.test({
           page,
           `jupyterapp.shell.widgets('main').find(w => w.title.label === 'Busy kernel').dispose()`,
         );
-        await runCell(page, "native", 5);
+        await runCell(page, "native", 6);
 
         // A restart stops the viewer and clears its rows.
-        await runCell(page, "native", 3);
+        await runCell(page, "native", 4);
         await until(page, `${viewerText("Native Arrow")}.includes('alpha')`);
         await run(page, "native.sessionContext.restartKernel()");
         await until(
@@ -395,7 +402,7 @@ Deno.test({
         }
         await openNotebook(page, "native", NATIVE);
         await runCell(page, "native", 0);
-        await runCell(page, "native", 3);
+        await runCell(page, "native", 4);
         await until(page, `${viewerText("Native Arrow")}.includes('beta')`);
 
         // Reopened without a kernel, the notebook shows no viewer data.
