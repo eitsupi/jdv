@@ -60,6 +60,8 @@ jdv_jupyter <- local({
   # likely reached a frontend without the jdv extension.
   answered <- FALSE
   ended <- NULL
+  # The id of the jdv session this adapter started, from jdv_connection().
+  session <- NULL
 
   # Ends the session of `comm`. The jdv session is released even when closing
   # the comm fails.
@@ -76,10 +78,18 @@ jdv_jupyter <- local({
     invisible(TRUE)
   }
 
-  # Ends the embedded jdv session that this adapter started. A session owned
-  # by the viewer connection is not this adapter's, and is left alone.
+  # Ends the jdv session that this adapter started, if it is still the
+  # current one. A later session, started by another host after this one
+  # ended, is left alone.
   release <- function() {
-    if (identical(jdv::jdv_connection()$owner, "embedded")) {
+    ours <- session
+    session <<- NULL
+    current <- jdv::jdv_connection()
+    if (
+      !is.null(ours) &&
+        identical(current$owner, "embedded") &&
+        identical(current$session, ours)
+    ) {
       jdv::jdv_disconnect()
     }
     invisible(NULL)
@@ -168,6 +178,7 @@ jdv_jupyter <- local({
       }
     )
     jdv::jdv_register(x, title = title, mode = "paged")
+    session <<- jdv::jdv_connection()$session
     comm <- hera::comm_new(target, description = "jdv viewer")
     active <<- comm
     answered <<- FALSE
