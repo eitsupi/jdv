@@ -69,3 +69,22 @@ test_that("the embedding response API refuses a transport-owned session", {
     class = "jdv_error_in_use"
   )
 })
+
+test_that("an embedding host can tell its session from a later one", {
+  skip_if_not_installed("jsonlite")
+  jdv_disconnect()
+  on.exit(jdv_disconnect(), add = TRUE)
+  expect_null(jdv_connection()$session)
+
+  jdv_register(data.frame(value = 1))
+  hello <- jsonlite::fromJSON(jdv_notifications()[[1L]])
+  first <- jdv_connection()$session
+  expect_identical(first, hello$params$session)
+
+  jdv_disconnect()
+  expect_null(jdv_connection()$session)
+  jdv_register(data.frame(value = 2))
+  second <- jdv_connection()$session
+  expect_type(second, "character")
+  expect_false(identical(first, second))
+})
