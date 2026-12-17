@@ -3,8 +3,8 @@
 This directory is a preview of the jdv data viewer in JupyterLab 4. An R
 notebook running on the [xeus-r](https://github.com/jupyter-xeus/xeus-r)
 kernel calls `View(x)`, and the data opens in a JupyterLab tab. R and the
-browser talk over a Jupyter comm, so no socket or server runs on the kernel's
-machine.
+browser talk over a Jupyter comm, on the connection that the notebook already
+has to the kernel. jdv opens no socket or server of its own.
 
 It is an experiment for one notebook in one browser tab. It is not packaged
 yet, and the viewer is a plain table, not jdv's full web viewer.
@@ -43,6 +43,11 @@ The preview behaves as follows:
 
 - One view is open at a time. A new `View()` closes the previous view, and
   that panel shows that it is disconnected.
+- The adapter only ends the jdv session it started. When another host owns
+  jdv's session in the R process, `View()` signals an error of class
+  `jdv_jupyter_in_use`, and leaves that session and its views alone. That
+  host can be `jdv_view()`'s viewer connection or another embedding host.
+- Sourcing `R/jdv-jupyter.R` again closes the current viewer first.
 - Requests are never retried. A `stream/next` page is consumed when R
   answers. If the page can't be delivered, or arrives out of order, the
   session ends instead of showing the wrong rows.
@@ -82,6 +87,10 @@ In JupyterLab:
 
 ## Test
 
+`pixi run test-adapter` tests the R adapter with hera's mock kernel, which
+plays the frontend. It needs only `pixi run install-jdv` and hera, which
+`build-kernel` installs.
+
 The browser test needs [Deno](https://deno.com) at the repository's version
 (`mise.toml`), and a Chromium executable in `JDV_TEST_BROWSER`, as for the
 repository's other browser tests. After `pixi run build-kernel`:
@@ -93,6 +102,7 @@ JDV_TEST_BROWSER=/path/to/chrome pixi run e2e
 The test checks the following:
 
 - the response without the extension;
+- that `View()` refuses, and keeps, the embedded session of another host;
 - two pages of a data frame, and an Arrow stream;
 - the busy message, and closing a panel;
 - a kernel restart and a page reload;

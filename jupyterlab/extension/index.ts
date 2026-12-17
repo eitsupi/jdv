@@ -156,7 +156,11 @@ function mountViewer(
     }
     next.disabled = true;
     showWaiting();
-    comm.send({ jdv: JSON.stringify({ id: pending, method, params }) });
+    try {
+      comm.send({ jdv: JSON.stringify({ id: pending, method, params }) });
+    } catch {
+      stop('The request could not be sent to the kernel.');
+    }
   }
   next.onclick = request;
 
@@ -171,7 +175,7 @@ function mountViewer(
     start: request,
     stop,
     notify(message) {
-      if (message.method === 'view/close' && message.params?.view === descriptor.view) {
+      if (message.method === 'view/closed' && message.params?.view === descriptor.view) {
         stop('The view was closed by the kernel.');
       }
     },
@@ -248,8 +252,12 @@ function attachKernel(app: JupyterFrontEnd, kernel: Kernel.IKernelConnection) {
       try {
         message = JSON.parse((msg.content.data as Json).jdv);
       } catch {
-        viewer?.stop('The kernel sent an invalid message.');
-        comm.close();
+        // A viewer closes the comm when it stops.
+        if (viewer) {
+          viewer.stop('The kernel sent an invalid message.');
+        } else {
+          comm.close();
+        }
         return;
       }
       const buffers = (msg.buffers ?? []) as ArrayBuffer[];
