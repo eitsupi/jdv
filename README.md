@@ -104,7 +104,8 @@ show. The R package serves the global environment as one.
 
 See `?jdv_spec` and `?jdv_query_spec` for the protocol. The common protocol is
 separate from the R producer's extensions. The [reference server](server/README.md)
-is one such host.
+is one such host. A [JupyterLab preview](jupyterlab/README.md) is another: it
+carries the same messages over a Jupyter comm.
 
 ## Limitations
 
