@@ -93,6 +93,7 @@ function mountViewer(
 
   let sequence = 0;
   let pending: string | undefined;
+  let decoding = false;
   let offset = 0;
   let stopped = false;
 
@@ -143,7 +144,7 @@ function mountViewer(
   // Requests are never retried automatically: a stream/next page is consumed
   // by the kernel as soon as it is produced.
   function request() {
-    if (stopped || pending) return;
+    if (stopped || pending || decoding) return;
     pending = `jdv-${++sequence}`;
     const params: Json = { view: descriptor.view, generation: descriptor.generation };
     let method: string;
@@ -180,9 +181,10 @@ function mountViewer(
       }
     },
     async receive(message, buffers) {
-      if (stopped || message.id !== pending) return;
+      if (stopped || pending === undefined || message.id !== pending) return;
+      // Claim the response before Arrow can yield to another Comm message.
+      pending = undefined;
       if (message.error) {
-        pending = undefined;
         if (descriptor.access === 'sequential') {
           // The page may or may not have been consumed: do not continue.
           stop(`The kernel reported an error: ${message.error.message}`);
@@ -213,6 +215,8 @@ function mountViewer(
             ? new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)
             : new Uint8Array(payload);
           if (bytes.length > 0) {
+            decoding = true;
+            status.textContent = 'Decoding Arrow page…';
             const arrow = await loadArrow();
             if (stopped) return;
             for (const row of arrow.tableFromIPC(bytes)) {
@@ -229,10 +233,11 @@ function mountViewer(
           offset += result.limit;
           next.disabled = result.limit === 0 || offset >= result.total;
         }
-        pending = undefined;
         status.textContent = `${offset} rows loaded.`;
       } catch (error) {
         stop((error as Error).message);
+      } finally {
+        decoding = false;
       }
     }
   };
