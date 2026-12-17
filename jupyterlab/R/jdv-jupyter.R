@@ -18,6 +18,23 @@
 # One view is open at a time. Opening a new one, closing the comm from either
 # side, or failing to deliver a response ends the jdv session, so a stale view
 # is never served again.
+#
+# The adapter only ends the jdv session it started itself. When another host
+# owns jdv's session in this R process (jdv_view()'s viewer connection, or
+# another embedding host), View() signals an error of class
+# `jdv_jupyter_in_use` and leaves that session and its views alone.
+#
+# Sourcing this file again first closes the viewer of the previous copy and
+# ends its session, then replaces the functions. Functions saved from the
+# previous copy, such as `my_view <- View`, keep working on their own state
+# but no longer share it with the new copy: call the new View() instead.
+
+if (
+  is.list(get0("jdv_jupyter", inherits = FALSE)) &&
+    is.function(jdv_jupyter$close)
+) {
+  jdv_jupyter$close()
+}
 
 local({
   if (!requireNamespace("hera", quietly = TRUE)) {
@@ -44,17 +61,28 @@ jdv_jupyter <- local({
   answered <- FALSE
   ended <- NULL
 
+  # Ends the session of `comm`. The jdv session is released even when closing
+  # the comm fails.
   finish <- function(comm, reason, close = TRUE) {
     if (!identical(active, comm)) {
       return(invisible(FALSE))
     }
     active <<- NULL
     ended <<- reason
+    on.exit(release())
     if (close) {
-      tryCatch(comm$close(), xeusr_comm_closed = function(error) NULL)
+      tryCatch(comm$close(), error = function(error) NULL)
     }
-    jdv::jdv_disconnect()
     invisible(TRUE)
+  }
+
+  # Ends the embedded jdv session that this adapter started. A session owned
+  # by the viewer connection is not this adapter's, and is left alone.
+  release <- function() {
+    if (identical(jdv::jdv_connection()$owner, "embedded")) {
+      jdv::jdv_disconnect()
+    }
+    invisible(NULL)
   }
 
   send <- function(comm, header, body = NULL) {
@@ -115,15 +143,35 @@ jdv_jupyter <- local({
     if (!is.null(active)) {
       finish(active, "replaced")
     }
-    jdv::jdv_disconnect()
+    owner <- jdv::jdv_connection()$owner
+    if (!identical(owner, "none")) {
+      stop(errorCondition(
+        paste0(
+          "Another jdv host owns this R session (owner: ",
+          owner,
+          "). ",
+          "Close its views, or call jdv::jdv_disconnect() to end it, ",
+          "before using View() in JupyterLab."
+        ),
+        class = "jdv_jupyter_in_use",
+        call = NULL
+      ))
+    }
 
+    # From here on, the embedded session is this adapter's: release it if the
+    # viewer can't be opened.
+    opened <- FALSE
+    comm <- NULL
+    on.exit(
+      if (!opened) {
+        if (is.null(comm)) release() else finish(comm, "open_failed")
+      }
+    )
     jdv::jdv_register(x, title = title, mode = "paged")
     comm <- hera::comm_new(target, description = "jdv viewer")
     active <<- comm
     answered <<- FALSE
     ended <<- NULL
-    opened <- FALSE
-    on.exit(if (!opened) finish(comm, "open_failed"))
 
     comm$on_close(function(message) {
       finish(
@@ -152,7 +200,14 @@ jdv_jupyter <- local({
     if (is.null(ended)) "none" else ended
   }
 
-  list(view = view, status = status)
+  close <- function() {
+    if (!is.null(active)) {
+      finish(active, "reloaded")
+    }
+    invisible(NULL)
+  }
+
+  list(view = view, status = status, close = close)
 })
 
 # Show a data frame or an Arrow stream in the jdv JupyterLab viewer
