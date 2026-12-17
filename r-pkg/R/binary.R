@@ -1,4 +1,4 @@
-# Binary values are private handler results, never public RPC return values.
+# Binary handlers return an internal result before the RPC header is encoded.
 .jdv_binary_integer <- function(value, name, minimum = 0) {
   value <- query_integer(value, name, minimum)
   if (value >= 2^53) {
