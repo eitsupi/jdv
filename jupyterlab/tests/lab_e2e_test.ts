@@ -285,6 +285,41 @@ Deno.test({
           0,
         );
 
+        // Hold the Arrow loader and deliver each binary Comm message twice.
+        // Both deliveries run before the first decode can resume.
+        await run(
+          page,
+          `(() => {
+          const kernel = native.sessionContext.session.kernel;
+          const register = kernel.registerCommTarget.bind(kernel);
+          kernel.registerCommTarget = (name, onOpen) => register(name, (comm, message) => {
+            onOpen(comm, message);
+            const receive = comm.onMsg;
+            if (name === 'jdv.comm' && receive) {
+              comm.onMsg = incoming => {
+                receive(incoming);
+                if (incoming.buffers?.length) {
+                  receive(incoming);
+                  window.__jdvBinaryDeliveries = (window.__jdvBinaryDeliveries ?? 0) + 1;
+                }
+              };
+            }
+          });
+
+          const append = document.head.append.bind(document.head);
+          document.head.append = (...nodes) => {
+            if (nodes.some(node => node instanceof HTMLScriptElement &&
+                  new URL(node.src).pathname.endsWith('/arrow-21.2.0.min.js'))) {
+              window.__jdvReleaseArrow = () => {
+                document.head.append = append;
+                append(...nodes);
+              };
+            } else {
+              append(...nodes);
+            }
+          };
+        })()`,
+        );
         await loadExtension(page);
         await run(page, `jupyterapp.shell.activateById(native.id)`);
 
@@ -302,13 +337,42 @@ Deno.test({
         );
         await until(page, `${viewerText("Native grid")}.includes('row25')`);
 
-        // An Arrow stream replaces the grid, whose rows are cleared.
+        // Close the first Arrow view during the held decode, then check that
+        // duplicate replies append the next view's rows exactly once.
         await runCell(page, "native", 4);
+        await until(
+          page,
+          "window.__jdvBinaryDeliveries === 1 && Boolean(window.__jdvReleaseArrow)",
+        );
+        await run(
+          page,
+          `(() => {
+            window.__jdvClosedArrow = ${viewer("Native Arrow")};
+            jupyterapp.shell.widgets('main').find(w => w.title.label === 'Native Arrow').dispose();
+          })()`,
+        );
+        await runCell(page, "native", 4);
+        await until(page, "window.__jdvBinaryDeliveries === 2");
+        await run(page, "window.__jdvReleaseArrow()");
         await until(
           page,
           `${viewerText("Native Arrow")}.includes('beta') && ${
             viewerText("Native Arrow")
           }.includes('22')`,
+        );
+        assertEquals(
+          await run(
+            page,
+            `${viewer("Native Arrow")}.querySelectorAll('tbody tr').length`,
+          ),
+          2,
+        );
+        assertEquals(
+          await run(
+            page,
+            "window.__jdvClosedArrow.querySelectorAll('tbody tr').length",
+          ),
+          0,
         );
         const arrowText = await run<string>(page, viewerText("Native Arrow"));
         assert(
