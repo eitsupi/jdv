@@ -7,6 +7,9 @@
 - `jdv_connection()` now reports the `session` id of the current session, as
   sent in its `hello`. A host can use it to tell whether the session it started
   is still the current one.
+- A `stream/next` page is no longer lost when the warnings raised while reading
+  it do not fit in the response header. The warnings are replaced by a short
+  note, and the page is returned. This also applies to the built-in viewer.
 
 # jdv 0.1.1
 

@@ -1936,10 +1936,31 @@ jdv_rpc <- function(request = NULL) {
 #' delivering the header and body, or for keeping the page until the viewer has
 #' received it; a page that the host drops cannot be requested again, and the
 #' next request returns the following page. Do not retry a `stream/next` request
-#' automatically. As the built-in viewer host does, an embedding host should
-#' also validate the request before calling this function: a single row larger
-#' than `max_bytes` fails the stream for good, and host-only parameters such as
-#' `after_page` are rejected.
+#' automatically.
+#'
+#' jdv checks a `stream/next` request before it reads from the producer. A
+#' request is answered with an error, and the stream does not advance, when its
+#' JSON or id is invalid, its `deadline` has passed, its view is unknown or
+#' closed, its `generation` is stale, or its parameters are invalid: an unknown
+#' parameter (including host-only ones such as `after_page`), `max_rows` outside
+#' 1 to the page row cap, or a `max_bytes` that is not a non-negative safe
+#' integer. A byte limit of zero, such as `max_bytes = 0`, is also rejected
+#' before reading. The `deadline` is checked once, when this function is called;
+#' a host that queues requests checks it again itself if it wants to drop
+#' requests that expired in its queue.
+#'
+#' Once these checks pass, jdv reads from the producer, and errors can still
+#' occur. For example, a positive `max_bytes` too small for the next row fails
+#' the stream for good, so a host should not lower `max_bytes` below what the
+#' viewer asked for. A view closed or replaced while the producer was read also
+#' gives an error, and its page is dropped with the view. Warnings raised while
+#' reading that do not fit in the response header are replaced by one short
+#' warning, and the page is still returned.
+#'
+#' Everything about the transport stays with the host: one request at a time per
+#' view, queueing and cancellation (the `cancel` notification has no effect
+#' here, since there is no queue to cancel from), deadlines while queued,
+#' caching and `after_page`, and delivery.
 #'
 #' @param request One JSON request string. A request that can return a binary
 #'   body, such as `stream/next`, must use a string request id; a numeric id is
