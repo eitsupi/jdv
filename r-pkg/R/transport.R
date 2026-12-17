@@ -449,16 +449,22 @@
   invisible(NULL)
 }
 
+# Session ids are the prefix of this load of jdv and a counter. The prefix
+# changes each time the namespace is loaded, so that an id is not reused after
+# jdv is unloaded and loaded again in the same R process.
+.jdv_session_prefix <- function() {
+  paste0("r-", Sys.getpid(), "-", sprintf("%.0f", as.numeric(Sys.time()) * 1e6))
+}
+
 # The resource tree is enabled or disabled for the session when its hello is
 # created; changing `jdv.resources` later does not change a running session.
 .jdv_hello <- function(limits = .jdv_state$transport_limits) {
   .jdv_state$session_counter <- .jdv_state$session_counter + 1L
-  .jdv_state$session_id <- paste0(
-    "r-",
-    Sys.getpid(),
-    "-",
-    .jdv_state$session_counter
-  )
+  prefix <- .jdv_state$session_prefix
+  if (is.null(prefix)) {
+    prefix <- .jdv_state$session_prefix <- .jdv_session_prefix()
+  }
+  .jdv_state$session_id <- paste0(prefix, "-", .jdv_state$session_counter)
   .jdv_state$resources <- .jdv_resources_option()
   .jdv_resources_release()
   params <- list(

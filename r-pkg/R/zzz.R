@@ -8,6 +8,7 @@
       call. = FALSE
     )
   }
+  .jdv_state$session_prefix <- .jdv_session_prefix()
 }
 
 .onUnload <- function(libpath) {

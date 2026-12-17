@@ -88,3 +88,29 @@ test_that("an embedding host can tell its session from a later one", {
   expect_type(second, "character")
   expect_false(identical(first, second))
 })
+
+test_that("session ids are not reused after jdv is loaded again", {
+  jdv_disconnect()
+  on.exit(jdv_disconnect(), add = TRUE)
+  jdv_register(data.frame(value = 1))
+  first <- jdv_connection()$session
+  jdv_disconnect()
+
+  # What loading the namespace again does to the session state.
+  counter <- .jdv_state$session_counter
+  prefix <- .jdv_state$session_prefix
+  on.exit(
+    {
+      .jdv_state$session_counter <- counter
+      .jdv_state$session_prefix <- prefix
+    },
+    add = TRUE
+  )
+  Sys.sleep(0.01)
+  .jdv_state$session_counter <- 0L
+  .jdv_state$session_prefix <- .jdv_session_prefix()
+
+  jdv_register(data.frame(value = 2))
+  expect_false(identical(jdv_connection()$session, first))
+  expect_match(jdv_connection()$session, "^[A-Za-z0-9._:-]{1,128}$")
+})
