@@ -896,8 +896,7 @@
     old <- at[reuse]
     reuse[reuse] <- cache$code[old] == prints$code[reuse] &
       cache$a[old] == prints$a[reuse] &
-      cache$b[old] == prints$b[reuse] &
-      cache$c[old] == prints$c[reuse]
+      cache$b[old] == prints$b[reuse]
     entries[reuse] <- cache$entries[at[reuse]]
   }
   # A binding that is described again gets the fingerprint of the very read its
@@ -906,7 +905,6 @@
   code <- prints$code
   a <- prints$a
   b <- prints$b
-  c <- prints$c
   describe <- function(i) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
     entries[[i]] <<- .jdv_resource_child(names[[i]], read)
@@ -914,7 +912,6 @@
     code[[i]] <<- taken$code
     a[[i]] <<- taken$a
     b[[i]] <<- taken$b
-    c[[i]] <<- taken$c
   }
   for (i in which(!reuse)) {
     describe(i)
@@ -935,8 +932,7 @@
     stale <- if (is.null(again)) {
       code != 0L
     } else {
-      code != 0L &
-        (again$code != code | again$a != a | again$b != b | again$c != c)
+      code != 0L & (again$code != code | again$a != a | again$b != b)
     }
     stale <- which(stale)
     for (i in stale) {
@@ -953,8 +949,7 @@
     entries = entries,
     code = code,
     a = a,
-    b = b,
-    c = c
+    b = b
   )
   entries
 }
@@ -969,7 +964,7 @@
       as.character(read$status),
       read$value
     ),
-    error = function(error) list(code = 0L, a = 0, b = 0, c = 0)
+    error = function(error) list(code = 0L, a = 0, b = 0)
   )
 }
 

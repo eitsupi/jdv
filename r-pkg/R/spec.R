@@ -1229,12 +1229,11 @@
 #' a binding with an ASCII name when a few stored facts, read together with the
 #' value the entry was built from, are unchanged: the read state, the type and
 #' stored length of a value without a class, `dim`, or S4 bit, or for a list
-#' whose class is exactly `data.frame` its column count and the form and size of
-#' its stored row names (the count of the compact form, otherwise their type and
-#' length). Every other binding, such as an object with a class, an environment,
-#' or a table of another package, is described again at each look, as is every
-#' binding at the first look of a subscription, so their cost stays proportional
-#' to their number. The result is the same as describing every binding again.
+#' whose class is exactly `data.frame` its column and row counts. Every other
+#' binding, such as an object with a class, an environment, or a table of
+#' another package, is described again at each look, as is every binding at the
+#' first look of a subscription, so their cost stays proportional to their
+#' number. The result is the same as describing every binding again.
 #'
 #' At most one `resources/changed` waits in the notification queue. While one
 #' has not been taken, by the transport that sends the queue or by

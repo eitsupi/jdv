@@ -1170,12 +1170,12 @@ unloading the package). \code{enabled} must be a Boolean, otherwise the request 
 \code{invalid_request}; other members are ignored.
 
 While subscribed, R compares the listing with the one it saw last. It
-compares the whole root entry of each binding: \code{label} and \code{id} (which
-follow from the name), \code{kind}, \code{class}, \code{type}, \code{summary}, \code{has_children},
-\code{length}, \code{dim}, \code{hidden}, \code{unavailable}, and \code{viewable}. A
-binding that is added, removed, or listed differently, such as a new class,
-other dimensions, or a promise that was forced and can now be opened, makes R
-queue \code{resources/changed}. Before R 4.6.0 the comparison still sees names and
+compares the whole root entry of each binding: \code{label} and \code{id} (which follow
+from the name), \code{kind}, \code{class}, \code{type}, \code{summary}, \code{has_children}, \code{length},
+\code{dim}, \code{hidden}, \code{unavailable}, and \code{viewable}. A binding that is added,
+removed, or listed differently, such as a new class, other dimensions, or a
+promise that was forced and can now be opened, makes R queue
+\code{resources/changed}. Before R 4.6.0 the comparison still sees names and
 whether a binding is an active binding. Because the listing does not show
 scalar values, a reassignment that is displayed the same, such as \code{x <- 1}
 followed by \code{x <- 2}, is not reported; a view opened from the variable is
@@ -1196,13 +1196,11 @@ and there is no strict time limit. To keep this cheap, R reuses the entry of
 a binding with an ASCII name when a few stored facts, read together with the
 value the entry was built from, are unchanged: the read state, the type and
 stored length of a value without a class, \code{dim}, or S4 bit, or for a list
-whose class is exactly \code{data.frame} its column count and the form and size
-of its stored row names (the count of the compact form, otherwise their type
-and length). Every other binding, such as an object with a class, an
-environment, or a table of another package, is described again at each look,
-as is every binding at the first look of a subscription, so their cost stays
-proportional to their number. The result is the same as describing every
-binding again.
+whose class is exactly \code{data.frame} its column and row counts. Every other
+binding, such as an object with a class, an environment, or a table of
+another package, is described again at each look, as is every binding at the
+first look of a subscription, so their cost stays proportional to their
+number. The result is the same as describing every binding again.
 
 At most one \code{resources/changed} waits in the notification queue. While one
 has not been taken, by the transport that sends the queue or by

@@ -83,12 +83,58 @@ test_that("only bindings described by stored facts get a fingerprint", {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
     taken <- .jdv_resources_fingerprint_read(names[[i]], read)
     expect_identical(
-      c(taken$code, taken$a, taken$b, taken$c),
-      c(prints$code[[i]], prints$a[[i]], prints$b[[i]], prints$c[[i]])
+      c(taken$code, taken$a, taken$b),
+      c(prints$code[[i]], prints$a[[i]], prints$b[[i]])
     )
   }
   # The fingerprint holds numbers only, never a value.
   expect_true(all(vapply(prints, is.atomic, logical(1L))))
+})
+
+test_that("a data frame is fingerprinted by its column and row counts", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  frame <- function(rows, columns = list(x = 1:3)) {
+    structure(columns, class = "data.frame", row.names = rows)
+  }
+  frames <- list(
+    compact = data.frame(x = 1:3),
+    negative = frame(c(NA_integer_, -3L)),
+    positive = frame(c(NA_integer_, 3L)),
+    integer = frame(2:4),
+    character = frame(c("a", "b", "c")),
+    empty = data.frame(x = integer()),
+    zero_columns = data.frame(x = 1:3)[, 0L],
+    none = structure(list(x = 1:3), class = "data.frame")
+  )
+  names <- paste0("jdvres_frame_", names(frames))
+  res_cleanup(c(names, "jdvres_frame_malformed"))
+  for (i in seq_along(frames)) {
+    assign(names[[i]], frames[[i]], globalenv())
+  }
+  prints <- .Call(C_jdv_resources_fingerprint, globalenv(), names)
+  expect_true(all(prints$code == 0x200L))
+  expect_identical(prints$a, c(1, 1, 1, 1, 1, 1, 0, 1))
+  expect_identical(
+    prints$b,
+    vapply(
+      frames,
+      function(x) as.double(.row_names_info(x, 2L)),
+      0,
+      USE.NAMES = FALSE
+    )
+  )
+  # Row names of an unexpected form are not fingerprinted.
+  malformed <- data.frame(x = 1:2)
+  attr(malformed, "row.names") <- c(NA_integer_, NA_integer_)
+  assign("jdvres_frame_malformed", malformed, globalenv())
+  expect_identical(
+    .Call(
+      C_jdv_resources_fingerprint,
+      globalenv(),
+      "jdvres_frame_malformed"
+    )$code,
+    0L
+  )
 })
 
 test_that("the cached scan always equals describing every binding", {
@@ -281,8 +327,8 @@ test_that("the cache holds display metadata only and ends with the session", {
   }
   # The cache keeps the entry and numbers, nothing as large as the value.
   expect_lt(as.numeric(utils::object.size(entry)), 1e4)
-  expect_setequal(names(cache), c("names", "entries", "code", "a", "b", "c"))
-  for (field in c("names", "code", "a", "b", "c")) {
+  expect_setequal(names(cache), c("names", "entries", "code", "a", "b"))
+  for (field in c("names", "code", "a", "b")) {
     expect_true(is.atomic(cache[[field]]))
     expect_length(cache[[field]], length(cache$entries))
   }
