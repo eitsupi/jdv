@@ -286,12 +286,14 @@ local({
       paste(deparse(compiled, backtick = TRUE), collapse = "\n")
     )
     expect_identical(.jdv_object_scan(stats::lm), "ok")
-    # A closure is inspected from R, on every version, not by the native
-    # inspection of nested closures.
-    local_mocked_bindings(.jdv_object_scan_limits = c(5, 256, 8 * 1024^2))
-    expect_identical(.jdv_object_scan(function(x) x), "ok")
-    expect_identical(.jdv_object_scan(function(x) f(g(h(x)))), "limit")
     expect_identical(.jdv_object_builtin(stats::lm)[[1L]]$type, "jdv.source")
+    # A closure is inspected through its formals and body from R, on every
+    # version, and the limits apply to them.
+    small <- utils::removeSource(function(x) x)
+    large <- utils::removeSource(function(x) f(g(h(i(j(k(x)))))))
+    local_mocked_bindings(.jdv_object_scan_limits = c(10, 256, 8 * 1024^2))
+    expect_identical(.jdv_object_scan(small), "ok")
+    expect_identical(.jdv_object_scan(large), "limit")
   })
 
   test_that("representations are converted to UTF-8 before they are cut", {
