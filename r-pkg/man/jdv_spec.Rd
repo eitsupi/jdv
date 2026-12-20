@@ -1057,9 +1057,9 @@ and \code{unavailable: "id_limit"}. An id with an unknown form returns
 \code{invalid_request}; a binding that has been removed returns \code{unavailable}, for
 both \code{resources/children} and \code{resources/open}.\tabular{ll}{
    \code{kind} \tab Value \cr
-   \code{table} \tab A data frame, or an atomic matrix. \cr
+   \code{table} \tab A data frame, an atomic matrix, or a table of another package (below). \cr
    \code{function} \tab A closure, builtin, or special. \cr
-   \code{value} \tab Any other atomic vector, including a factor. \cr
+   \code{value} \tab Any other atomic vector, including a factor, or a Polars Series. \cr
    \code{object} \tab Everything else, such as a list, an environment, \code{NULL}, or an S4 object. \cr
    \code{unknown} \tab A binding that cannot be read safely, or whose name has no id. \cr
 }
@@ -1067,25 +1067,40 @@ both \code{resources/children} and \code{resources/open}.\tabular{ll}{
 
 The kind is decided from the type and the class attribute alone. No
 \code{jdv_source()} method or other S3 method is called to choose it, so the view
-that finally opens is known only from its \code{view/open} descriptor. The R
+that finally opens is known only from its \code{view/open} descriptor.
+
+The tables of other packages that \code{jdv_source()} opens as grids are
+recognized by their exact first class, never by inheritance, and only while
+their package is already loaded: Arrow \code{Table}, \code{RecordBatch}, \code{Dataset},
+\code{RecordBatchReader}, and \code{arrow_dplyr_query}, nanoarrow
+\code{nanoarrow_array_stream}, and Polars \code{polars_data_frame},
+\code{polars_lazy_frame}, and \code{polars_series}. They are listed with
+\code{has_children: false}, since their internals are not useful to browse, and
+are explored by opening them. For an Arrow \code{Table} or \code{RecordBatch} and a
+Polars data frame, \code{dim} and the summary give the rows and columns, read
+through the package's own accessor of its metadata; for a Polars series
+\code{length} and the summary give its length. These are the only package
+functions a listing calls, each in constant time without reading data. A
+dataset, query, reader, stream, or lazy frame has no \code{dim}, because its row
+count is known only after it runs, and its summary is its class. The R
 extension fields \code{class} and \code{type} have the same meaning as in
 \code{object/children}. The R extension field \code{length} is the stored length of an
 atomic vector, list, expression, or pairlist, and \code{dim} is the stored \code{dim}
-attribute of an array, or the rows and columns of a data frame. Both are
-omitted when they cannot be read cheaply, for example a \code{dim} that is not a
-plain integer vector of at most 32 values. Neither calls \code{length()}, \code{dim()},
-or \code{nrow()}, so they describe the stored object, not the logical size that a
-class or a lazy query may report. \code{summary} is at most 1,000 code points and
-is built without calling any S3 or S4 method defined for the value, because
-the root is listed without the user choosing individual objects: it never
-reads elements, calls \code{format()}, or calls a generic such as \code{length()},
-\code{dim()}, \code{names()}, or \code{[}. It is the class (or type) name followed by the
-stored size: \verb{data.frame [32 × 11]} (rows and columns),
-\verb{matrix double [3 × 4]}, \code{double (100)}, \code{factor (150)}, \code{list (5)},
-\code{function}, \code{environment} (no binding count), and the class name of an S4
-object. A length is the stored length of the object, not the result of a
-user-defined \code{length()} method. The summary after a value is opened with
-\code{object/children} is unchanged.
+attribute of an array, or the rows and columns of a data frame or of a table
+of another package as described above. Both are omitted when they cannot be
+read cheaply, for example a \code{dim} that is not a plain integer vector of at
+most 32 values. Neither calls \code{length()}, \code{dim()}, or \code{nrow()}, so for any
+other class they describe the stored object, not the logical size that the
+class may report. \code{summary} is at most 1,000 code points and is built without
+calling any S3 or S4 method defined for the value, because the root is listed
+without the user choosing individual objects: it never reads elements, calls
+\code{format()}, or calls a generic such as \code{length()}, \code{dim()}, \code{names()}, or
+\code{[}. It is the class (or type) name followed by the stored size:
+\verb{data.frame [32 × 11]} (rows and columns), \verb{matrix double [3 × 4]},
+\code{double (100)}, \code{factor (150)}, \code{list (5)}, \code{function}, \code{environment} (no
+binding count), and the class name of an S4 object. A length is the stored
+length of the object, not the result of a user-defined \code{length()} method. The
+summary after a value is opened with \code{object/children} is unchanged.
 
 A binding, at the root or in an environment below it, is read without
 evaluating it. Promises that have not been forced, active bindings, and

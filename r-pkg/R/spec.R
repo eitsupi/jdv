@@ -1091,33 +1091,48 @@
 #'
 #' | `kind`     | Value                                                                    |
 #' | ---------- | ------------------------------------------------------------------------ |
-#' | `table`    | A data frame, or an atomic matrix.                                       |
+#' | `table`    | A data frame, an atomic matrix, or a table of another package (below).  |
 #' | `function` | A closure, builtin, or special.                                          |
-#' | `value`    | Any other atomic vector, including a factor.                             |
+#' | `value`    | Any other atomic vector, including a factor, or a Polars Series.        |
 #' | `object`   | Everything else, such as a list, an environment, `NULL`, or an S4 object. |
 #' | `unknown`  | A binding that cannot be read safely, or whose name has no id.           |
 #'
 #' The kind is decided from the type and the class attribute alone. No
 #' `jdv_source()` method or other S3 method is called to choose it, so the view
-#' that finally opens is known only from its `view/open` descriptor. The R
+#' that finally opens is known only from its `view/open` descriptor.
+#'
+#' The tables of other packages that `jdv_source()` opens as grids are
+#' recognized by their exact first class, never by inheritance, and only while
+#' their package is already loaded: Arrow `Table`, `RecordBatch`, `Dataset`,
+#' `RecordBatchReader`, and `arrow_dplyr_query`, nanoarrow
+#' `nanoarrow_array_stream`, and Polars `polars_data_frame`,
+#' `polars_lazy_frame`, and `polars_series`. They are listed with
+#' `has_children: false`, since their internals are not useful to browse, and
+#' are explored by opening them. For an Arrow `Table` or `RecordBatch` and a
+#' Polars data frame, `dim` and the summary give the rows and columns, read
+#' through the package's own accessor of its metadata; for a Polars series
+#' `length` and the summary give its length. These are the only package
+#' functions a listing calls, each in constant time without reading data. A
+#' dataset, query, reader, stream, or lazy frame has no `dim`, because its row
+#' count is known only after it runs, and its summary is its class. The R
 #' extension fields `class` and `type` have the same meaning as in
 #' `object/children`. The R extension field `length` is the stored length of an
 #' atomic vector, list, expression, or pairlist, and `dim` is the stored `dim`
-#' attribute of an array, or the rows and columns of a data frame. Both are
-#' omitted when they cannot be read cheaply, for example a `dim` that is not a
-#' plain integer vector of at most 32 values. Neither calls `length()`, `dim()`,
-#' or `nrow()`, so they describe the stored object, not the logical size that a
-#' class or a lazy query may report. `summary` is at most 1,000 code points and
-#' is built without calling any S3 or S4 method defined for the value, because
-#' the root is listed without the user choosing individual objects: it never
-#' reads elements, calls `format()`, or calls a generic such as `length()`,
-#' `dim()`, `names()`, or `[`. It is the class (or type) name followed by the
-#' stored size: `data.frame [32 × 11]` (rows and columns),
-#' `matrix double [3 × 4]`, `double (100)`, `factor (150)`, `list (5)`,
-#' `function`, `environment` (no binding count), and the class name of an S4
-#' object. A length is the stored length of the object, not the result of a
-#' user-defined `length()` method. The summary after a value is opened with
-#' `object/children` is unchanged.
+#' attribute of an array, or the rows and columns of a data frame or of a table
+#' of another package as described above. Both are omitted when they cannot be
+#' read cheaply, for example a `dim` that is not a plain integer vector of at
+#' most 32 values. Neither calls `length()`, `dim()`, or `nrow()`, so for any
+#' other class they describe the stored object, not the logical size that the
+#' class may report. `summary` is at most 1,000 code points and is built without
+#' calling any S3 or S4 method defined for the value, because the root is listed
+#' without the user choosing individual objects: it never reads elements, calls
+#' `format()`, or calls a generic such as `length()`, `dim()`, `names()`, or
+#' `[`. It is the class (or type) name followed by the stored size:
+#' `data.frame [32 × 11]` (rows and columns), `matrix double [3 × 4]`,
+#' `double (100)`, `factor (150)`, `list (5)`, `function`, `environment` (no
+#' binding count), and the class name of an S4 object. A length is the stored
+#' length of the object, not the result of a user-defined `length()` method. The
+#' summary after a value is opened with `object/children` is unchanged.
 #'
 #' A binding, at the root or in an environment below it, is read without
 #' evaluating it. Promises that have not been forced, active bindings, and
