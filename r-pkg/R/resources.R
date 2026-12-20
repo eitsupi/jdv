@@ -367,12 +367,16 @@
   if (is.null(utf8)) encodeString(name) else utf8
 }
 
-# One child entry for the binding `name` of the global environment.
-.jdv_resource_child <- function(name) {
+# One child entry for the binding `name` of the global environment, built from
+# `read`, a read of the binding without evaluating it.
+.jdv_resource_child <- function(
+  name,
+  read = .jdv_tree_binding_read(globalenv(), name)
+) {
   .jdv_resource_entry(
     .jdv_resource_label(name),
     .jdv_resource_id(name),
-    .jdv_tree_binding_read(globalenv(), name),
+    read,
     depth = 0L,
     seen = list(globalenv()),
     hidden = grepl("^\\.", name, useBytes = TRUE)
@@ -852,7 +856,9 @@
 # each top-level task with the one it saw last, and tells the host once when it
 # differs. The comparison uses exactly what the listing shows for a binding
 # (.jdv_resource_child()), so it reads bindings without evaluating them and
-# calls no S3 or S4 method, and it holds no value, only display metadata.
+# calls no S3 or S4 method apart from those of the tables of other packages
+# (see .jdv_source_foreign()), and it holds no value, only display metadata
+# and the fingerprints described below.
 
 .jdv_resource_changed_message <- '{"method":"resources/changed","params":{}}'
 
@@ -863,13 +869,15 @@
 # Describing every binding again after each task costs far more than the scan
 # itself, so the entries of the previous scan are reused. A fingerprint from C
 # (see C_jdv_resources_fingerprint) records, for a binding whose entry is
-# decided by a few stored facts, its read status, type, stored length and, for
-# a plain data frame, its column count and stored row names. An entry is
-# reused only when the binding has the same name and a nonzero fingerprint
-# equal to the one it was built with; every other binding, such as an object
-# with a class or `dim`, an S4 object, an environment or a table of another
-# package, is described again each time. The result is therefore the list that
-# describing every binding would give, and only display metadata is kept.
+# decided by a few stored facts, its read status, type and stored length, or
+# for a plain data frame its column count and the form and size of its stored
+# row names. An entry is reused only when the binding has the same name and a
+# nonzero fingerprint equal to the one taken from the read the entry was built
+# from; every other binding, such as an object with a class or `dim`, an S4
+# object, an environment or a table of another package, is described again
+# each time. The result is therefore the list that describing every binding
+# would give. Only the entries and the names and numbers of the fingerprints
+# are kept, never a value.
 .jdv_resources_scan <- function() {
   names <- .jdv_resources_scan_names()
   prints <- .jdv_resources_fingerprint(names)
@@ -890,9 +898,46 @@
       cache$c[old] == prints$c[reuse]
     entries[reuse] <- cache$entries[at[reuse]]
   }
-  entries[!reuse] <- lapply(names[!reuse], .jdv_resource_child)
-  .jdv_state$res_cache <- c(list(names = names, entries = entries), prints)
+  # A binding that is described again gets the fingerprint of the very read its
+  # entry is built from, not the one taken above: a method called while other
+  # bindings are described can change it in between.
+  code <- prints$code
+  a <- prints$a
+  b <- prints$b
+  c <- prints$c
+  for (i in which(!reuse)) {
+    read <- .jdv_tree_binding_read(globalenv(), names[[i]])
+    entries[[i]] <- .jdv_resource_child(names[[i]], read)
+    taken <- .jdv_resources_fingerprint_read(names[[i]], read)
+    read <- NULL
+    code[[i]] <- taken$code
+    a[[i]] <- taken$a
+    b[[i]] <- taken$b
+    c[[i]] <- taken$c
+  }
+  .jdv_state$res_cache <- list(
+    names = names,
+    entries = entries,
+    code = code,
+    a = a,
+    b = b,
+    c = c
+  )
   entries
+}
+
+# The fingerprint of one read of a binding, or code 0 (never reused) when it
+# cannot be taken.
+.jdv_resources_fingerprint_read <- function(name, read) {
+  tryCatch(
+    .Call(
+      C_jdv_resources_fingerprint_read,
+      name,
+      as.character(read$status),
+      read$value
+    ),
+    error = function(error) list(code = 0L, a = 0, b = 0, c = 0)
+  )
 }
 
 # The fingerprints of the global environment bindings `names`, or NULL when

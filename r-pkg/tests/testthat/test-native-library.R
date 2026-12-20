@@ -28,6 +28,7 @@ test_that("the native library registers only its private routines", {
       "C_jdv_json_encode",
       "C_jdv_json_string_measure",
       "C_jdv_resources_fingerprint",
+      "C_jdv_resources_fingerprint_read",
       paste0(
         "C_jdv_tree_",
         c(

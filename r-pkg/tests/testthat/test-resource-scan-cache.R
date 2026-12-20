@@ -76,6 +76,16 @@ test_that("only bindings described by stored facts get a fingerprint", {
   ))
   expect_false(codes[["jdvres_int"]] == codes[["jdvres_forced"]])
   expect_identical(prints$a[[1L]], 3)
+  # A fingerprint taken from one read of a binding agrees with the one-pass
+  # fingerprint.
+  for (i in seq_along(names)) {
+    read <- .jdv_tree_binding_read(globalenv(), names[[i]])
+    taken <- .jdv_resources_fingerprint_read(names[[i]], read)
+    expect_identical(
+      c(taken$code, taken$a, taken$b, taken$c),
+      c(prints$code[[i]], prints$a[[i]], prints$b[[i]], prints$c[[i]])
+    )
+  }
   # The fingerprint holds numbers only, never a value.
   expect_true(all(vapply(prints, is.atomic, logical(1L))))
 })
@@ -140,6 +150,36 @@ test_that("the cached scan always equals describing every binding", {
   }
 })
 
+test_that("a binding changed while the scan runs is not cached wrongly", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  # The Arrow table entry calls dim(), which here changes a binding that was
+  # fingerprinted earlier in the same scan.
+  res_cleanup(c("jdvres_a_tbl", "jdvres_z", "dim.Table"))
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  assign("jdvres_z", 1L, envir = globalenv())
+  assign(
+    "jdvres_a_tbl",
+    structure(list(), class = "Table"),
+    envir = globalenv()
+  )
+  scan_cache_run("dim.Table <- function(x) { jdvres_z <<- 1:3; c(1L, 1L) }")
+  label_summary <- function(entries, label) {
+    Filter(function(entry) identical(entry$label, label), entries)[[1L]]$summary
+  }
+  first <- .jdv_resources_scan()
+  expect_identical(label_summary(first, "jdvres_z"), "integer (3)")
+  scan_cache_run("dim.Table <- function(x) c(1L, 1L); jdvres_z <- 1L")
+  scan_cache_check()
+  expect_identical(
+    label_summary(.jdv_resources_scan(), "jdvres_z"),
+    "integer (1)"
+  )
+  scan_cache_check()
+})
+
 test_that("the cache holds display metadata only and ends with the session", {
   res_session()
   res_assign(jdvres_big = seq_len(1e5) + 0)
@@ -150,9 +190,15 @@ test_that("the cache holds display metadata only and ends with the session", {
   cache <- .jdv_state$res_cache
   expect_false(is.null(cache))
   at <- match("jdvres_big", cache$names)
-  expect_identical(cache$entries[[at]]$summary, "double (100000)")
+  entry <- cache$entries[[at]]
+  expect_identical(entry, .jdv_resource_child("jdvres_big"))
+  if (.jdv_track_supported()) {
+    expect_identical(entry$summary, "double (100000)")
+  } else {
+    expect_identical(entry$unavailable, "opaque_binding")
+  }
   # Nothing in the cache is as large as the value.
-  expect_lt(as.numeric(utils::object.size(cache$entries[[at]])), 10000)
+  expect_lt(as.numeric(utils::object.size(cache)), 1e5)
   jdv_disconnect()
   expect_null(.jdv_state$res_cache)
 })

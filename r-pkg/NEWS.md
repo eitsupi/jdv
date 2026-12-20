@@ -18,11 +18,13 @@
   checked listings after each evaluation. Hosts that do not ask for checked
   listings receive the same responses as before.
 - Watching the global environment for the resource tree is much cheaper. After
-  each top-level command R used to describe every variable again, which took
-  about a second with 10,000 variables; it now reuses the description of a
-  variable whose type, length and read state (and, for a plain data frame, its
-  row and column counts) are unchanged, and describes again only the others,
-  such as objects with a class. What is reported as a change is unchanged.
+  each top-level command R used to describe every variable again. It now
+  reuses the description of a variable with an ASCII name whose value has no
+  class, `dim` or S4 bit (or is a plain data frame) when its type, stored
+  length and read state, or the data frame's column count and stored row
+  names, are unchanged. Other variables, such as objects with a class, and all
+  variables when the watch starts are described as before. What is reported as
+  a change is unchanged.
 - The resource tree now lists what is inside a variable: the elements of lists
   (including the columns of data frames), pairlists, and expressions, the
   bindings of environments, and the slots of S4 objects, down to 32 levels.

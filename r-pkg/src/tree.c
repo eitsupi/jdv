@@ -450,28 +450,35 @@ SEXP C_jdv_binding_read(SEXP ref, SEXP name)
 }
 
 /*
- * Fingerprints of the bindings of `env` named in `names`, for the resource
- * tree subscription. A binding whose root entry is decided by a few stored
- * facts gets a nonzero code and up to three numbers; any binding whose entry
- * may depend on anything else gets code 0 and must be described again. The
- * fingerprint is never a value: no element, attribute or reference is kept.
- * Nothing is evaluated: promises and active bindings are only classified, as
- * in tree_binding_result().
+ * Fingerprints of global environment bindings for the resource tree
+ * subscription. A binding whose root entry is decided by a few stored facts
+ * gets a nonzero code and up to three numbers; a binding whose entry may
+ * depend on anything else gets code 0 and must be described again. A
+ * fingerprint holds numbers only, never a value, an element, an attribute or a
+ * reference. Nothing is evaluated: promises and active bindings are only
+ * classified, as in tree_binding_result().
  *
  * Codes: 1 unbound, 2 missing, 3 delayed, 4 active, 5 opaque (R before
  * 4.6.0); 0x100 + SEXPTYPE for a value without a class attribute, a dim
- * attribute or the S4 bit, with 0x1000 added when the binding is a forced
- * promise (`a` is the stored length); 0x200 for a plain data frame (`a` is
- * the column count, `b` and `c` describe the stored row names).
+ * attribute or the S4 bit (`a` is the stored length); 0x200 for a list whose
+ * class is exactly "data.frame" (`a` is the column count, `b` and `c` the
+ * form and size of the stored row names). 0x1000 is added for a forced
+ * promise. The value codes exist only on R 4.6.0 and later, where a binding
+ * can be read without evaluating it.
  */
 #define FINGERPRINT_REBUILD 0
+#define FINGERPRINT_UNBOUND 1
+#define FINGERPRINT_MISSING 2
+#define FINGERPRINT_DELAYED 3
+#define FINGERPRINT_ACTIVE 4
+#define FINGERPRINT_OPAQUE 5
 #define FINGERPRINT_PLAIN 0x100
 #define FINGERPRINT_DATA_FRAME 0x200
 #define FINGERPRINT_FORCED 0x1000
 
 static int fingerprint_ascii_name(SEXP name)
 {
-    if (name == NA_STRING) return 0;
+    if (name == NA_STRING || CHAR(name)[0] == '\0') return 0;
     const unsigned char *bytes = (const unsigned char *)CHAR(name);
     for (; *bytes; bytes++) {
         if (*bytes >= 0x80) return 0;
@@ -479,6 +486,7 @@ static int fingerprint_ascii_name(SEXP name)
     return 1;
 }
 
+#if JDV_HAS_R46_API
 static int fingerprint_plain_type(SEXPTYPE type)
 {
     switch (type) {
@@ -491,7 +499,6 @@ static int fingerprint_plain_type(SEXPTYPE type)
     }
 }
 
-#if JDV_HAS_R46_API
 static SEXP fingerprint_row_names_visit(SEXP tag, SEXP value, void *data)
 {
     if (tag == R_RowNamesSymbol) {
@@ -500,22 +507,12 @@ static SEXP fingerprint_row_names_visit(SEXP tag, SEXP value, void *data)
     }
     return NULL;
 }
-#endif
 
 /* The stored `row.names` attribute, without expanding the compact form. */
 static SEXP fingerprint_row_names(SEXP x)
 {
     SEXP found = R_NilValue;
-#if JDV_HAS_R46_API
     R_mapAttrib(x, fingerprint_row_names_visit, &found);
-#else
-    for (SEXP node = ATTRIB(x); node != R_NilValue; node = CDR(node)) {
-        if (TAG(node) == R_RowNamesSymbol) {
-            found = CAR(node);
-            break;
-        }
-    }
-#endif
     return found;
 }
 
@@ -540,74 +537,138 @@ static int fingerprint_value(SEXP x, double *a, double *b, double *c)
     if (rows == R_NilValue) {
         *b = 0.0;
         *c = 0.0;
-    } else if (TYPEOF(rows) == INTSXP && !ALTREP(rows) && XLENGTH(rows) == 2 &&
+    } else if (ALTREP(rows) || !tree_vector_type(TYPEOF(rows))) {
+        /* An ALTREP may stand for the compact form without being read. */
+        return FINGERPRINT_REBUILD;
+    } else if (TYPEOF(rows) == INTSXP && XLENGTH(rows) == 2 &&
                INTEGER(rows)[0] == NA_INTEGER) {
         /* The compact form c(NA, n). */
         *b = (double)INTEGER(rows)[1];
         *c = 1.0;
-    } else if (tree_vector_type(TYPEOF(rows))) {
+    } else {
         *b = (double)XLENGTH(rows);
         *c = 2.0 + (double)TYPEOF(rows);
-    } else {
-        return FINGERPRINT_REBUILD;
     }
     return FINGERPRINT_DATA_FRAME;
 }
 
+/* The code of a value read from a binding, `forced` when it was a promise. */
+static int fingerprint_read_value(SEXP value, int forced, double *a, double *b,
+                                  double *c)
+{
+    PROTECT(value);
+    int code = fingerprint_value(value, a, b, c);
+    UNPROTECT(1);
+    if (code != FINGERPRINT_REBUILD && forced) code += FINGERPRINT_FORCED;
+    return code;
+}
+#endif
+
+static int fingerprint_binding(SEXP env, SEXP name, double *a, double *b,
+                               double *c)
+{
+    *a = 0.0;
+    *b = 0.0;
+    *c = 0.0;
+    if (!fingerprint_ascii_name(name)) return FINGERPRINT_REBUILD;
+    SEXP symbol = Rf_installChar(name);
+#if JDV_HAS_R46_API
+    R_BindingType_t type = R_GetBindingType(symbol, env);
+    switch (type) {
+    case R_BindingTypeValue:
+    case R_BindingTypeForced:
+        return fingerprint_read_value(
+            R_getVarEx(symbol, env, FALSE, R_NilValue),
+            type == R_BindingTypeForced, a, b, c);
+    case R_BindingTypeUnbound: return FINGERPRINT_UNBOUND;
+    case R_BindingTypeMissing: return FINGERPRINT_MISSING;
+    case R_BindingTypeDelayed: return FINGERPRINT_DELAYED;
+    case R_BindingTypeActive: return FINGERPRINT_ACTIVE;
+    }
+    return FINGERPRINT_REBUILD;
+#else
+    if (!R_existsVarInFrame(env, symbol)) return FINGERPRINT_UNBOUND;
+    if (R_BindingIsActive(symbol, env)) return FINGERPRINT_ACTIVE;
+    return FINGERPRINT_OPAQUE;
+#endif
+}
+
+static SEXP fingerprint_result(R_xlen_t n, SEXP *code, double **a, double **b,
+                               double **c)
+{
+    const char *fields[] = {"code", "a", "b", "c"};
+    SEXP out = PROTECT(named_list(4, fields));
+    *code = Rf_allocVector(INTSXP, n);
+    SET_VECTOR_ELT(out, 0, *code);
+    SEXP columns[3];
+    for (int k = 0; k < 3; k++) {
+        columns[k] = Rf_allocVector(REALSXP, n);
+        SET_VECTOR_ELT(out, k + 1, columns[k]);
+    }
+    *a = REAL(columns[0]);
+    *b = REAL(columns[1]);
+    *c = REAL(columns[2]);
+    UNPROTECT(1);
+    return out;
+}
+
+/* Fingerprints of the bindings of `env` named in `names`, taken in one pass. */
 SEXP C_jdv_resources_fingerprint(SEXP env, SEXP names)
 {
     if (TYPEOF(env) != ENVSXP || TYPEOF(names) != STRSXP)
         Rf_error("invalid resource fingerprint request");
     R_xlen_t n = XLENGTH(names);
-    const char *fields[] = {"code", "a", "b", "c"};
-    SEXP out = PROTECT(named_list(4, fields));
-    SEXP code = PROTECT(Rf_allocVector(INTSXP, n));
-    SEXP a = PROTECT(Rf_allocVector(REALSXP, n));
-    SEXP b = PROTECT(Rf_allocVector(REALSXP, n));
-    SEXP c = PROTECT(Rf_allocVector(REALSXP, n));
+    SEXP code;
+    double *a, *b, *c;
+    SEXP out = PROTECT(fingerprint_result(n, &code, &a, &b, &c));
     int *code_p = INTEGER(code);
-    double *a_p = REAL(a), *b_p = REAL(b), *c_p = REAL(c);
     for (R_xlen_t i = 0; i < n; i++) {
         if ((i & 1023) == 1023) R_CheckUserInterrupt();
-        a_p[i] = 0.0;
-        b_p[i] = 0.0;
-        c_p[i] = 0.0;
-        code_p[i] = FINGERPRINT_REBUILD;
-        SEXP name = STRING_ELT(names, i);
-        if (!fingerprint_ascii_name(name) || CHAR(name)[0] == '\0') continue;
-        SEXP symbol = Rf_installChar(name);
+        code_p[i] = fingerprint_binding(env, STRING_ELT(names, i), &a[i], &b[i],
+                                        &c[i]);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+/*
+ * The fingerprint of one binding read that an entry was built from: `name`,
+ * the read `status` (as tree_binding_result() reports it) and its `value`.
+ * Taking it from the same read keeps the fingerprint and the entry in step
+ * even when the binding changes while the global environment is scanned.
+ */
+SEXP C_jdv_resources_fingerprint_read(SEXP name, SEXP status, SEXP value)
+{
+    if (TYPEOF(name) != STRSXP || XLENGTH(name) != 1 ||
+        TYPEOF(status) != STRSXP || XLENGTH(status) != 1 ||
+        STRING_ELT(status, 0) == NA_STRING)
+        Rf_error("invalid resource fingerprint read");
+    SEXP code;
+    double *a, *b, *c;
+    SEXP out = PROTECT(fingerprint_result(1, &code, &a, &b, &c));
+    a[0] = 0.0;
+    b[0] = 0.0;
+    c[0] = 0.0;
+    const char *text = CHAR(STRING_ELT(status, 0));
+    int result = FINGERPRINT_REBUILD;
+    if (!fingerprint_ascii_name(STRING_ELT(name, 0))) {
+        result = FINGERPRINT_REBUILD;
+    } else if (strcmp(text, "unbound") == 0) {
+        result = FINGERPRINT_UNBOUND;
+    } else if (strcmp(text, "missing") == 0) {
+        result = FINGERPRINT_MISSING;
+    } else if (strcmp(text, "delayed") == 0) {
+        result = FINGERPRINT_DELAYED;
+    } else if (strcmp(text, "active") == 0) {
+        result = FINGERPRINT_ACTIVE;
+    } else if (strcmp(text, "opaque") == 0) {
+        result = FINGERPRINT_OPAQUE;
 #if JDV_HAS_R46_API
-        switch (R_GetBindingType(symbol, env)) {
-        case R_BindingTypeValue:
-            code_p[i] = fingerprint_value(
-                R_getVarEx(symbol, env, FALSE, R_NilValue),
-                &a_p[i], &b_p[i], &c_p[i]);
-            break;
-        case R_BindingTypeForced: {
-            int value_code = fingerprint_value(
-                R_getVarEx(symbol, env, FALSE, R_NilValue),
-                &a_p[i], &b_p[i], &c_p[i]);
-            code_p[i] = value_code == FINGERPRINT_REBUILD
-                ? FINGERPRINT_REBUILD
-                : value_code + FINGERPRINT_FORCED;
-            break;
-        }
-        case R_BindingTypeUnbound: code_p[i] = 1; break;
-        case R_BindingTypeMissing: code_p[i] = 2; break;
-        case R_BindingTypeDelayed: code_p[i] = 3; break;
-        case R_BindingTypeActive: code_p[i] = 4; break;
-        default: code_p[i] = FINGERPRINT_REBUILD; break;
-        }
-#else
-        if (!R_existsVarInFrame(env, symbol)) code_p[i] = 1;
-        else if (R_BindingIsActive(symbol, env)) code_p[i] = 4;
-        else code_p[i] = 5;
+    } else if (strcmp(text, "value") == 0 || strcmp(text, "forced") == 0) {
+        result = fingerprint_read_value(value, text[0] == 'f', a, b, c);
 #endif
     }
-    SET_VECTOR_ELT(out, 0, code);
-    SET_VECTOR_ELT(out, 1, a);
-    SET_VECTOR_ELT(out, 2, b);
-    SET_VECTOR_ELT(out, 3, c);
-    UNPROTECT(5);
+    INTEGER(code)[0] = result;
+    UNPROTECT(1);
     return out;
 }
