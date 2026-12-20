@@ -64,6 +64,7 @@ type RequestScope =
   | { kind: "session" };
 
 interface ChildrenQuery {
+  checked: boolean;
   node: string | null;
   offset: number;
   limit: number;
@@ -144,6 +145,7 @@ interface ProducerSession {
   wake: boolean;
   resources: boolean;
   resourceChanges: boolean;
+  resourceTokens: boolean;
   subscription: SubscriptionState;
   peer: ProtocolPeer;
   views: Map<string, ViewRecord>;
@@ -329,13 +331,30 @@ export class Hub {
       return;
     }
     if (method === "resources/children" || method === "resources/open") {
-      if (!session.resources) {
+      if (
+        !session.resources || (!session.resourceTokens &&
+          (Object.hasOwn(params, "token") || params.want_token === true))
+      ) {
         client.send({
           type: "error",
           id: browserId,
           session: session.id,
           code: "unsupported",
           message: "The producer session does not support resource trees.",
+        });
+        return;
+      }
+      if (
+        (Object.hasOwn(params, "token") && !validResourceToken(params.token)) ||
+        (Object.hasOwn(params, "want_token") &&
+          typeof params.want_token !== "boolean")
+      ) {
+        client.send({
+          type: "error",
+          id: browserId,
+          session: session.id,
+          code: "invalid_request",
+          message: "Invalid resource token parameters.",
         });
         return;
       }
@@ -906,6 +925,8 @@ export class Hub {
       wake: params.wake === true,
       resources: isObject(params.capabilities) &&
         params.capabilities.resources === true,
+      resourceTokens: isObject(params.capabilities) &&
+        params.capabilities.resource_tokens === true,
       resourceChanges: isObject(params.capabilities) &&
         params.capabilities.resource_changes === true,
       subscription: {
@@ -2356,6 +2377,11 @@ function validCapabilities(value: unknown): boolean {
   if (
     Object.hasOwn(value, "resources") && typeof value.resources !== "boolean"
   ) return false;
+  if (
+    Object.hasOwn(value, "resource_tokens") &&
+    (typeof value.resource_tokens !== "boolean" ||
+      (value.resource_tokens && value.resources !== true))
+  ) return false;
   if (!Object.hasOwn(value, "resource_changes")) return true;
   // Change notifications are an addition to the resource tree.
   return typeof value.resource_changes === "boolean" &&
@@ -2370,6 +2396,11 @@ function validNodeId(value: unknown, allowRoot: boolean): boolean {
     encoder.encode(value).byteLength <= MAX_NODE_ID_BYTES;
 }
 
+function validResourceToken(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0 &&
+    encoder.encode(value).byteLength <= 256;
+}
+
 function parseChildrenQuery(params: JsonObject): ChildrenQuery | null {
   if (!validNodeId(params.node, true)) return null;
   const offset = Object.hasOwn(params, "offset") ? params.offset : 0;
@@ -2380,6 +2411,7 @@ function parseChildrenQuery(params: JsonObject): ChildrenQuery | null {
     limit > 500
   ) return null;
   return {
+    checked: params.want_token === true || Object.hasOwn(params, "token"),
     node: typeof params.node === "string" ? params.node : null,
     offset,
     limit,
@@ -2396,7 +2428,9 @@ function validResourceResult(
   if (!isObject(result)) return false;
   if (pending.method !== "resources/children") return true;
   const query = pending.children;
-  if (!query) return false;
+  if (!query || (query.checked && !validResourceToken(result.token))) {
+    return false;
+  }
   const children = result.children;
   const total = result.total_children;
   const next = result.next_offset;

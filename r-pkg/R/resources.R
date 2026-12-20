@@ -12,6 +12,7 @@
 .jdv_resource_methods <- c(
   "resources/children",
   "resources/open",
+  "resources/invalidate",
   "resources/subscribe"
 )
 
@@ -302,24 +303,23 @@
 }
 
 .jdv_resources_children <- function(params) {
-  params <- .jdv_resources_params(params, c("node", "offset", "limit"))
-  offset <- if (is.null(params$offset)) {
+  offset <- if (is.null(params[["offset"]])) {
     0
   } else {
-    query_integer(params$offset, "offset")
+    query_integer(params[["offset"]], "offset")
   }
   if (offset > 2^53 - 1) {
     query_error("invalid_request", "offset must be a safe integer.")
   }
-  limit <- if (is.null(params$limit)) {
+  limit <- if (is.null(params[["limit"]])) {
     200
   } else {
-    query_integer(params$limit, "limit", 1)
+    query_integer(params[["limit"]], "limit", 1)
   }
   if (limit > .jdv_resource_page_limit) {
     query_error("invalid_request", "limit exceeds the resource page cap.")
   }
-  node <- params$node
+  node <- params[["node"]]
   if (!is.null(node)) {
     # A node is a leaf: it has no children, but it must still exist.
     name <- .jdv_resource_name(node)
@@ -360,10 +360,11 @@
 .jdv_resources_open <- function(params) {
   params <- .jdv_resources_params(
     params,
-    c("node", "mode", "collation"),
+    c("node", "mode", "collation", "token"),
     "node"
   )
   name <- .jdv_resource_name(params$node)
+  .jdv_resource_validate_item(.jdv_resource_token(params), params$node)
   mode <- "auto"
   if ("mode" %in% names(params)) {
     mode <- query_string(params$mode, Inf)
@@ -448,7 +449,14 @@
     query_error("unsupported", "This session does not provide resource trees.")
   }
   if (identical(method, "resources/children")) {
-    .jdv_resources_children(params)
+    .jdv_resource_page(.jdv_resources_params(
+      params,
+      c("node", "offset", "limit", "token", "want_token")
+    ))
+  } else if (identical(method, "resources/invalidate")) {
+    .jdv_resources_params(params, character())
+    .jdv_resources_invalidate()
+    list(invalidated = TRUE)
   } else if (identical(method, "resources/subscribe")) {
     .jdv_resources_subscribe(params)
   } else {
@@ -480,7 +488,10 @@
 
 # Forget the subscription of the ended session, and stop the task callback when
 # nothing tracks a view either. Safe to call at any time.
-.jdv_resources_release <- function() {
+.jdv_resources_release <- function(end_session = TRUE) {
+  if (end_session) {
+    .jdv_resources_invalidate()
+  }
   was_subscribed <- isTRUE(.jdv_state$res_subscribed)
   .jdv_state$res_subscribed <- FALSE
   .jdv_state$res_baseline <- NULL
@@ -504,7 +515,7 @@
     query_error("invalid_request", "enabled must be true or false.")
   }
   if (!enabled) {
-    .jdv_resources_release()
+    .jdv_resources_release(end_session = FALSE)
   } else if (!isTRUE(.jdv_state$res_subscribed)) {
     # The baseline exists before the response, so a change after it is seen.
     baseline <- .jdv_resources_scan()
@@ -564,6 +575,7 @@
   ) {
     return(invisible(TRUE))
   }
+  .jdv_resources_invalidate()
   .jdv_state$res_baseline <- current
   .jdv_resources_notify_changed()
   if (

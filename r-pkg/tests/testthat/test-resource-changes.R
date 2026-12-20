@@ -62,7 +62,7 @@ test_that("hello declares resource_changes with resources", {
   expect_identical(hello$method, "hello")
   expect_identical(
     unclass(hello$params$capabilities),
-    list(resources = TRUE, resource_changes = TRUE)
+    list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
   )
   withr::local_options(list(jdv.resources = FALSE))
   jdv_disconnect()

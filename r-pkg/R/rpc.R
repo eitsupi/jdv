@@ -25,6 +25,9 @@
   state$session_counter <- 0L
   state$session_id <- NULL
   state$resources <- FALSE
+  state$res_serial <- 0
+  state$res_pages <- list()
+  state$res_bytes <- 0
   state$transport_task_callback <- NULL
   state$track_task_callback <- NULL
   state$tracking <- FALSE
@@ -2158,7 +2161,26 @@ jdv_rpc_response <- function(request) {
       error = function(e) e
     )
   }
-  encoded <- encode_response(response)
+  checked_page <- is.list(parsed) &&
+    identical(parsed$method, "resources/children") &&
+    !inherits(result, "error") &&
+    !is.null(result$token)
+  encode_page <- function(response) {
+    encoded <- encode_response(response)
+    if (
+      !inherits(encoded, "error") &&
+        checked_page &&
+        nchar(encoded, "bytes") > 16 * 1024^2
+    ) {
+      return(jdv_condition(
+        "limit_exceeded",
+        "Checked page exceeds cache budget.",
+        extra = "jdv_query_error"
+      ))
+    }
+    encoded
+  }
+  encoded <- encode_page(response)
   if (
     inherits(encoded, "jdv_query_error") &&
       encoded$code == "limit_exceeded" &&
@@ -2217,7 +2239,7 @@ jdv_rpc_response <- function(request) {
           "Additional warnings were omitted."
         ))
       }
-      encoded <- encode_response(response)
+      encoded <- encode_page(response)
       if (!inherits(encoded, "error")) {
         break
       }
@@ -2230,6 +2252,9 @@ jdv_rpc_response <- function(request) {
     }
   }
   if (!inherits(encoded, "error")) {
+    if (checked_page) {
+      .jdv_resource_remember(response$result, nchar(encoded, "bytes"))
+    }
     if (!is.null(child_open)) {
       .jdv_notify(child_open)
     }
