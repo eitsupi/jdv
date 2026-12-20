@@ -1014,14 +1014,32 @@
 #' [jdv_handle_request()] does not accept `resources/*` requests and returns
 #' `method_not_found`.
 #'
-#' The root lists the bindings of the global environment, one level only. The
-#' search path and the contents of environments are not listed; an environment
-#' is opened as a view and explored with `object/children`. Every child has
-#' `has_children: false`. Bindings whose name starts with a dot are listed with
-#' `hidden: true`. Children are ordered by name in the byte order of their UTF-8
-#' form, independent of the locale; for example, `"Z"` comes before `"a"`.
-#' Because the global environment changes between requests, the weak consistency
-#' of the common protocol applies to paging.
+#' The root lists the bindings of the global environment. Below a binding, the
+#' tree lists the slots of an S4 object (its attribute names other than `class`
+#' and `.Data`), the bindings of an environment, and the elements of a list
+#' (including a data frame, whose elements are its columns), an expression, or a
+#' pairlist. An S4 object is listed by its slots even when it is based on a list
+#' or an environment. Atomic vectors, functions, calls, and other values have no
+#' children here; their content is explored in an opened view. The search path
+#' and the enclosing environments are not listed.
+#'
+#' Bindings, at the root and in an environment, whose name starts with a dot are
+#' listed with `hidden: true`. Bindings and slots are ordered by name in the
+#' byte order of their UTF-8 form, independent of the locale; for example, `"Z"`
+#' comes before `"a"`. Elements keep their positions. The label of an element is
+#' its name, or `[[i]]` when it has none. `has_children` is decided without
+#' listing: an environment is always reported as expandable, so its first page
+#' may be empty; a list, expression, or pairlist is expandable when its stored
+#' length is positive; an S4 object when it has a slot. A node 32 steps below
+#' the global environment has `has_children: false`. A value that is the global
+#' environment or one of the values on its own path is listed with
+#' `has_children: false` and `unavailable: "cycle"`, and it can still be opened.
+#' `resources/children` on such a node, or on a node at the depth limit, returns
+#' an empty page, and an id that continues past it is `unavailable`. A pairlist
+#' longer than 5,000 elements, or a cyclic one, has `has_children: false`, and
+#' listing its children returns `limit_exceeded`. Because the global environment
+#' changes between requests, the weak consistency of the common protocol applies
+#' to paging.
 #'
 #' The R producer declares `resource_tokens` when resources are enabled. It
 #' retains at most 64 checked pages and 16 MiB of encoded page charges, evicting
@@ -1039,13 +1057,29 @@
 #' both `want_token` and `token` receives a response byte for byte identical to
 #' one from a producer without checked listings, for the same request and data.
 #'
-#' Root ids retain their binding encoding. The reserved descendant form starts
-#' with `p:`, a byte-length-prefixed root id, then typed steps (`i` for a
-#' one-based position, `b` for a binding, `s` for a slot). Each payload uses a
-#' decimal byte length followed by a colon and its bytes. Names use the root
-#' name encoding. Positions keep their identity across renames. Full names along
-#' the selected path are observations for validation. The depth limit is 32
-#' steps and the overall id limit applies.
+#' Root ids retain their binding encoding. The descendant form starts with `p:`,
+#' a byte-length-prefixed root id, then typed steps (`i` for a one-based
+#' position, `b` for a binding, `s` for a slot). Each payload uses a decimal
+#' byte length followed by a colon and its bytes. Names use the root name
+#' encoding. Positions keep their identity across renames. Full element names
+#' along the selected path are observations for validation. The depth limit is
+#' 32 steps and the overall id limit applies. Every request resolves the id from
+#' the global environment again, one step at a time; a step that no longer fits
+#' its container (a position past the end, a missing binding or slot, or a value
+#' of another kind) makes the node `unavailable`.
+#'
+#' Checked listings below the root work as at the root. Opening or expanding a
+#' node with a token compares the element names observed along its path and the
+#' entry built from its current value (kind, class, type, summary, size, and
+#' whether it has children) with the ones the page returned. Continuing a page
+#' below the root also compares the element names on the parent's path, the kind
+#' of its children (bindings, slots, or positions), the count, and the child at
+#' the end of the previous page: its id for bindings and slots, and its element
+#' name for positions, since a position keeps its id when the elements move. A
+#' replacement with an equal description, for example a number replaced by
+#' another number under the same name, is detected only after explicit
+#' invalidation; so are insertions and deletions in a list without unique names
+#' that keep the count and the names at the boundary.
 #'
 #' An id names a binding, not its value. It is `b:` followed by the UTF-8 name,
 #' or `h:` followed by the lowercase hex of the bytes of a name that is not
@@ -1067,42 +1101,55 @@
 #' `jdv_source()` method or other S3 method is called to choose it, so the view
 #' that finally opens is known only from its `view/open` descriptor. The R
 #' extension fields `class` and `type` have the same meaning as in
-#' `object/children`. `summary` is at most 1,000 code points and is built
-#' without calling any S3 or S4 method defined for the value, because the root
-#' is listed without the user choosing individual objects: it never reads
-#' elements, calls `format()`, or calls a generic such as `length()`, `dim()`,
-#' `names()`, or `[`. It is the class (or type) name followed by the stored
-#' size: `data.frame [32 × 11]` (rows and columns), `matrix double [3 × 4]`,
-#' `double (100)`, `factor (150)`, `list (5)`, `function`, `environment` (no
-#' binding count), and the class name of an S4 object. A length is the stored
-#' length of the object, not the result of a user-defined `length()` method. The
-#' summary after a value is opened with `object/children` is unchanged.
+#' `object/children`. The R extension field `length` is the stored length of an
+#' atomic vector, list, expression, or pairlist, and `dim` is the stored `dim`
+#' attribute of an array, or the rows and columns of a data frame. Both are
+#' omitted when they cannot be read cheaply, for example a `dim` that is not a
+#' plain integer vector of at most 32 values. Neither calls `length()`, `dim()`,
+#' or `nrow()`, so they describe the stored object, not the logical size that a
+#' class or a lazy query may report. `summary` is at most 1,000 code points and
+#' is built without calling any S3 or S4 method defined for the value, because
+#' the root is listed without the user choosing individual objects: it never
+#' reads elements, calls `format()`, or calls a generic such as `length()`,
+#' `dim()`, `names()`, or `[`. It is the class (or type) name followed by the
+#' stored size: `data.frame [32 × 11]` (rows and columns),
+#' `matrix double [3 × 4]`, `double (100)`, `factor (150)`, `list (5)`,
+#' `function`, `environment` (no binding count), and the class name of an S4
+#' object. A length is the stored length of the object, not the result of a
+#' user-defined `length()` method. The summary after a value is opened with
+#' `object/children` is unchanged.
 #'
-#' A binding is read without evaluating it. Promises that have not been forced,
-#' active bindings, and missing arguments are listed with `viewable: false` and
-#' `unavailable` set to `delayed_binding`, `active_binding`, or
-#' `missing_binding`, and `resources/open` returns `unavailable` for them;
-#' neither request evaluates them. A forced promise is read as its value. Before
-#' R 4.6.0 the value of a binding cannot be read without evaluation, so the
-#' names are listed with `kind: "unknown"`, `viewable: false`, and
-#' `unavailable: "opaque_binding"` (or `active_binding` for an active binding),
-#' and `resources/open` returns `unavailable`.
+#' A binding, at the root or in an environment below it, is read without
+#' evaluating it. Promises that have not been forced, active bindings, and
+#' missing arguments are listed with `viewable: false` and `unavailable` set to
+#' `delayed_binding`, `active_binding`, or `missing_binding`, and
+#' `resources/open` returns `unavailable` for them; neither request evaluates
+#' them. A forced promise is read as its value. Before R 4.6.0 the value of a
+#' binding cannot be read without evaluation, so the names are listed with
+#' `kind: "unknown"`, `viewable: false`, and `unavailable: "opaque_binding"` (or
+#' `active_binding` for an active binding), `has_children: false`, and
+#' `resources/open` returns `unavailable`. Only this reading of bindings depends
+#' on R 4.6.0: names, ids, `hidden`, paging, checked listings, and change
+#' notifications work on every supported R version, but nothing below a binding
+#' is listed before R 4.6.0 because its value cannot be read.
 #'
 #' `resources/open` accepts `node` and the optional `mode` and `collation` of
 #' `object/open`, with the same values and errors. It opens the current value of
-#' the binding as a new top-level view with `reason: "resource"`. The view's
+#' the node as a new top-level view with `reason: "resource"`. The view's
 #' `title` is the variable name written as an R symbol (backquoted when it is
-#' not syntactic). It is a display name only and takes no title slot, so it
-#' never replaces another view, even one opened with [jdv_view()] under the same
+#' not syntactic), followed by the steps below it, such as `x$a`, `x[[2]]`, or
+#' `obj@slot`. It is a display name only and takes no title slot, so it never
+#' replaces another view, even one opened with [jdv_view()] under the same
 #' title, and opening the same variable again gives another view with the same
 #' title. The `view/open` notification is queued before the response, and the
 #' view is closed if the response cannot be built. Opening counts against
 #' `jdv.max_tables` like any other registration. From R 4.6.0 the view follows
 #' the binding as [jdv_view()] does: the descriptor carries `tracking`, refresh
 #' reads the current value, and a reassigned variable updates the view. A value
-#' that is a sequential stream, or an R version before 4.6.0, gives a view
-#' without tracking. Listing never closes a view, and opening may close the
-#' oldest view when `jdv.max_tables` is reached.
+#' that is a sequential stream, a node below a binding of the global
+#' environment, or an R version before 4.6.0, gives a view without tracking.
+#' Listing never closes a view, and opening may close the oldest view when
+#' `jdv.max_tables` is reached.
 #'
 #' A children page that does not fit `jdv.max_message_bytes` is shortened to
 #' fewer children, with `next_offset` pointing at the first child left out. A

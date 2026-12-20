@@ -17,6 +17,13 @@
   different object. A host that controls evaluation can also expire all
   checked listings after each evaluation. Hosts that do not ask for checked
   listings receive the same responses as before.
+- The resource tree now lists what is inside a variable: the elements of lists
+  (including the columns of data frames), pairlists, and expressions, the
+  bindings of environments, and the slots of S4 objects, down to 32 levels.
+  Nothing is evaluated and no method of the listed classes is called. Each
+  entry also carries the stored `length` and `dim` when they are cheap to read.
+  A node below a variable opens as its own view, titled like `x$a` or
+  `x[[2]]`, which does not follow the variable.
 
 # jdv 0.1.1
 

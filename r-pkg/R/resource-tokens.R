@@ -67,23 +67,112 @@
   record
 }
 
+# Check a selection against the page that listed it, and return the resolved
+# node so the caller describes, expands or opens exactly the value that was
+# checked. Without a record there is nothing to check and the result is NULL.
+# The node must be one the page returned; every position on its path must
+# still carry the element name observed then; and the entry built from its
+# current value must equal the one returned, which catches a change of type,
+# class, size or summary under an unchanged name.
 .jdv_resource_validate_item <- function(record, node) {
   if (is.null(record)) {
-    return(invisible(NULL))
+    return(NULL)
   }
   if (is.null(node)) {
     .jdv_resource_stale()
   }
-  path <- .jdv_resource_path(node)
+  # A malformed id is rejected as such before it is looked up.
+  .jdv_resource_path(node)
   if (!node %in% record$ids) {
     .jdv_resource_stale()
   }
   index <- match(node, record$ids)
-  if (length(path$steps)) {
-    return(.jdv_resource_validate_path(path, record$observations[[index]]))
+  resolved <- .jdv_resource_resolve_checked(node)
+  if (length(resolved$steps)) {
+    .jdv_resource_check_names(resolved, record$observations[[index]])
   }
-  current <- .jdv_resource_child(path$root)
+  current <- .jdv_resource_resolved_entry(node, resolved)
   if (!identical(current, record$items[[index]])) {
+    .jdv_resource_stale(changed = TRUE)
+  }
+  resolved
+}
+
+# Resolve a node for a checked request: a node that no longer resolves has
+# changed since it was listed, so it is stale rather than merely unavailable.
+.jdv_resource_resolve_checked <- function(node) {
+  tryCatch(
+    .jdv_resource_resolve(node),
+    jdv_query_error = function(error) {
+      if (identical(error$code, "unavailable")) {
+        .jdv_resource_stale(changed = TRUE)
+      }
+      stop(error)
+    }
+  )
+}
+
+# The element names observed along a path must still be the same. Named steps
+# (bindings and slots) carry their name in the id, so only positions are
+# compared.
+.jdv_resource_check_names <- function(resolved, observations) {
+  if (length(observations) != length(resolved$steps)) {
+    .jdv_resource_stale(changed = TRUE)
+  }
+  for (i in seq_along(resolved$steps)) {
+    if (
+      identical(resolved$steps[[i]]$type, "index") &&
+        !identical(resolved$observations[[i]], observations[[i]])
+    ) {
+      .jdv_resource_stale(changed = TRUE)
+    }
+  }
+  invisible(NULL)
+}
+
+# Continue a checked page of the children of a node. The positions on the
+# parent's own path must still carry the names observed for the first page,
+# the count must be unchanged, and the last child returned must still be at
+# the same place: for an environment or S4 object, the child id there is
+# compared; for a list, the element name there is compared, since positions do
+# not move with the content.
+.jdv_resource_validate_continuation <- function(record, resolved, offset) {
+  .jdv_resource_check_names(resolved, record$parent_observations)
+  # A parent that can no longer be expanded, for example one that now refers
+  # back to its own path, would end the listing early without saying so.
+  if (!isTRUE(resolved$expandable)) {
+    .jdv_resource_stale(changed = TRUE)
+  }
+  x <- resolved$read$value
+  info <- .jdv_tree_info(x)
+  # The node must still list the same kind of children: positions of an
+  # unnamed list are not comparable with the bindings of an environment.
+  if (!identical(.jdv_resource_child_step(info), record$child_step)) {
+    .jdv_resource_stale(changed = TRUE)
+  }
+  listed <- .jdv_resource_child_steps(x, info, offset - 1, 1)
+  if (
+    !identical(as.double(listed$total), record$total) || !length(listed$steps)
+  ) {
+    .jdv_resource_stale(changed = TRUE)
+  }
+  last <- length(record$ids)
+  step <- listed$steps[[1L]]
+  same <- if (identical(step$type, "index")) {
+    observed <- record$observations[[last]]
+    identical(listed$names[[1L]], observed[[length(observed)]])
+  } else {
+    identical(
+      .jdv_resource_child_id(
+        record$parent,
+        step,
+        length(resolved$steps) + 1L
+      ) %||%
+        NA_character_,
+      record$ids[[last]]
+    )
+  }
+  if (!same) {
     .jdv_resource_stale(changed = TRUE)
   }
   invisible(NULL)
@@ -112,15 +201,18 @@
     if (!is.null(node) || offset != 0) {
       query_error("invalid_request", "Start a checked listing at the root.")
     }
-  } else if (offset == 0) {
-    .jdv_resource_validate_item(record, node)
+  }
+  resolved <- NULL
+  if (!is.null(record) && offset == 0) {
+    resolved <- .jdv_resource_validate_item(record, node)
   } else if (
-    !identical(node, record$parent) ||
-      !identical(as.double(offset), record$next_offset)
+    !is.null(record) &&
+      (!identical(node, record$parent) ||
+        !identical(as.double(offset), record$next_offset))
   ) {
     .jdv_resource_stale()
   }
-  page <- .jdv_resources_children(params, record)
+  page <- .jdv_resources_children(params, record, resolved)
   .jdv_state$res_serial <- .jdv_state$res_serial + 1
   page$token <- paste0(
     .jdv_state$session_id,
@@ -150,6 +242,8 @@
     ids = ids,
     items = items,
     observations = lapply(items, attr, which = "jdv_path_names", exact = TRUE),
+    parent_observations = attr(page, "jdv_parent_names", exact = TRUE),
+    child_step = attr(page, "jdv_child_step", exact = TRUE),
     bytes = bytes
   )
   .jdv_state$res_pages <- pages
@@ -226,30 +320,4 @@
     invalid()
   }
   list(root = root, steps = steps)
-}
-
-# A listing records one full name per indexed ancestor (NULL for a
-# container without names). Named steps already carry the full name.
-.jdv_resource_validate_path <- function(path, observations) {
-  read <- .jdv_tree_binding_read(globalenv(), path$root)
-  if (
-    !read$status %in% c("value", "forced") ||
-      length(observations) != length(path$steps)
-  ) {
-    .jdv_resource_stale(changed = TRUE)
-  }
-  resolved <- .jdv_tree_resolve(read$value, path$steps)
-  if (resolved$status != "value") {
-    .jdv_resource_stale(changed = TRUE)
-  }
-  for (i in seq_along(path$steps)) {
-    step <- path$steps[[i]]
-    if (step$type == "index") {
-      current <- .jdv_tree_vector_names(resolved$containers[[i]], step$index)
-      if (!identical(current, observations[[i]])) {
-        .jdv_resource_stale(changed = TRUE)
-      }
-    }
-  }
-  invisible(NULL)
 }

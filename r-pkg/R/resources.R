@@ -1,11 +1,13 @@
-# Resource tree of the R producer: the bindings of the global environment.
+# Resource tree of the R producer: the bindings of the global environment and,
+# below them, the elements of lists, pairlists and expressions, the bindings of
+# environments, and the slots of S4 objects.
 #
-# The tree has one level. Every child names a binding, not a value: the id is
-# resolved again for each request, so a reassigned binding opens its current
-# value and a removed one is unavailable. Bindings are read only through
-# .jdv_tree_binding_read(), which never evaluates a promise or an active
-# binding, and nothing here calls jdv_source() or another user-visible S3
-# generic while listing.
+# Every node names a binding or a position, not a value: the id is resolved
+# again from the global environment for each request, so a reassigned binding
+# opens its current value and a removed one is unavailable. Bindings are read
+# only through .jdv_tree_binding_read(), which never evaluates a promise or an
+# active binding, and nothing here calls jdv_source() or another user-visible
+# S3 generic while listing.
 
 .jdv_resource_id_limit <- 16384L
 .jdv_resource_page_limit <- 500L
@@ -96,8 +98,8 @@
 
 # Binding names in a locale-independent order: the byte order of their UTF-8
 # form, which is the order of code points. ls() is not relied on to sort.
-.jdv_resource_names <- function() {
-  names <- base::ls(envir = globalenv(), all.names = TRUE, sorted = FALSE)
+.jdv_resource_names <- function(env = globalenv()) {
+  names <- base::ls(envir = env, all.names = TRUE, sorted = FALSE)
   if (length(names) < 2L) {
     return(names)
   }
@@ -175,8 +177,10 @@
     type %in% .jdv_tree_atomic_types &&
       (isTRUE(info$is_array) || isTRUE(info$is_matrix))
   ) {
-    dims <- attr(x, "dim", exact = TRUE)
-    if (is.numeric(dims) && !is.object(dims) && length(dims) && !anyNA(dims)) {
+    # The checked dimensions, so that a classed, ALTREP or very long `dim`
+    # attribute is never passed to a function that could dispatch on it.
+    dims <- .jdv_resource_dim(x, info)
+    if (length(dims)) {
       shape <- paste(
         format(dims, scientific = FALSE, trim = TRUE),
         collapse = " \u00d7 "
@@ -208,6 +212,8 @@
   active_binding = "Active binding",
   missing_binding = "Missing argument",
   opaque_binding = "Value cannot be read without evaluating it on this R",
+  promise = "Promise that has not been evaluated",
+  cycle = "Refers back to a value on its own path",
   unavailable = "Unavailable",
   id_limit = "Name is too long to identify"
 )
@@ -220,34 +226,122 @@
   .jdv_tree_unavailable_token(status)
 }
 
-# One child entry for the binding `name` of the global environment.
-.jdv_resource_child <- function(name) {
-  utf8 <- .jdv_resource_utf8(name)
-  label <- if (is.null(utf8)) encodeString(name) else utf8
+# The slot names of an S4 object: its attribute names without `class`, which
+# names the class rather than holding a slot. The `.Data` part is not a slot
+# that can be read without coercion, so it is left out as well.
+.jdv_resource_slots <- function(x) {
+  names <- .jdv_tree_names(x)
+  names[!is.na(names) & nzchar(names) & !names %in% c("class", ".Data")]
+}
+
+# How the children of a value are addressed: "binding" for an environment,
+# "slot" for an S4 object, "index" for a list, expression or pairlist, or NULL
+# for a value without children in the resource tree. Atomic vectors are not
+# expanded; their elements are explored in an opened view.
+.jdv_resource_child_step <- function(info) {
+  if (identical(info$type, "s4")) {
+    "slot"
+  } else if (identical(info$type, "environment")) {
+    "binding"
+  } else if (info$type %in% c("list", "expression", "pairlist")) {
+    "index"
+  } else {
+    NULL
+  }
+}
+
+# Whether a value may have children, decided without listing them. An
+# environment is reported as expandable without counting its bindings, so a
+# page of its children may be empty.
+.jdv_resource_has_children <- function(x, info, depth) {
+  step <- .jdv_resource_child_step(info)
+  if (is.null(step) || depth >= .jdv_tree_path_limit) {
+    return(FALSE)
+  }
+  switch(
+    step,
+    binding = TRUE,
+    slot = length(.jdv_resource_slots(x)) > 0L,
+    index = info$length > 0
+  )
+}
+
+# The stored dimensions of a value, or NULL. The `dim` attribute and the row
+# count of a data frame are read without calling dim() or nrow(), which a
+# class can override.
+.jdv_resource_dim <- function(x, info) {
+  if ("data.frame" %in% info$class && identical(info$type, "list")) {
+    rows <- tryCatch(.row_names_info(x, 2L), error = function(error) NA)
+    if (length(rows) == 1L && !is.na(rows)) {
+      return(as.double(c(abs(rows), info$length)))
+    }
+    return(NULL)
+  }
+  if (isTRUE(info$is_array)) {
+    dims <- attr(x, "dim", exact = TRUE)
+    if (is.integer(dims) && !is.object(dims)) {
+      # An ALTREP or very long `dim` is left out rather than read.
+      dims_info <- .jdv_tree_info(dims)
+      if (!isTRUE(dims_info$altrep) && dims_info$length <= 32 && !anyNA(dims)) {
+        return(as.double(dims))
+      }
+    }
+  }
+  NULL
+}
+
+# One child entry. `read` is the result of reading the node without
+# evaluating it (status and value); `depth` is the number of steps from the
+# global environment to the node; `seen` holds the values on the node's own
+# path, which the node must not refer back to.
+.jdv_resource_entry <- function(
+  label,
+  id,
+  read,
+  depth,
+  seen = list(),
+  hidden = FALSE
+) {
   child <- list(
     label = enc2utf8(substr(label, 1L, .jdv_tree_text_limit)),
     kind = "unknown",
     has_children = FALSE,
     viewable = FALSE
   )
-  id <- .jdv_resource_id(name)
   unavailable <- NULL
   if (is.null(id)) {
     unavailable <- "id_limit"
   } else {
     child$id <- id
-    read <- .jdv_tree_binding_read(globalenv(), name)
     unavailable <- .jdv_resource_unavailable(read$status)
     if (is.null(unavailable)) {
       described <- tryCatch(
         {
           info <- .jdv_tree_info(read$value)
-          list(
+          cycle <- .jdv_resource_seen(read$value, seen)
+          out <- list(
             kind = .jdv_resource_kind(info),
             class = .jdv_tree_class(info),
             type = .jdv_tree_typeof(info),
-            summary = .jdv_resource_summary(read$value, info)
+            summary = .jdv_resource_summary(read$value, info),
+            has_children = !cycle &&
+              .jdv_resource_has_children(read$value, info, depth)
           )
+          if (
+            info$type %in%
+              c(.jdv_tree_atomic_types, "list", "expression", "pairlist") &&
+              info$length >= 0
+          ) {
+            out$length <- as.double(info$length)
+          }
+          dims <- .jdv_resource_dim(read$value, info)
+          if (!is.null(dims)) {
+            out$dim <- .jdv_json_values(as.list(dims))
+          }
+          if (cycle) {
+            out$unavailable <- "cycle"
+          }
+          out
         },
         error = function(error) NULL
       )
@@ -264,23 +358,289 @@
     summary <- unname(.jdv_resource_summaries[unavailable])
     child$summary <- if (is.na(summary)) "Unavailable" else summary
   }
-  if (grepl("^\\.", name, useBytes = TRUE)) {
+  if (hidden) {
     child$hidden <- TRUE
   }
   .jdv_tree_object(child)
 }
 
-# The display-only title of a view opened from a binding: the name written as
-# an R symbol, or the escaped label for a name that is not valid UTF-8. It is
-# cut to fit the title limit.
-.jdv_resource_title <- function(name) {
+# The label of a binding name: the name, or its escaped form when it is not
+# valid UTF-8.
+.jdv_resource_label <- function(name) {
+  utf8 <- .jdv_resource_utf8(name)
+  if (is.null(utf8)) encodeString(name) else utf8
+}
+
+# One child entry for the binding `name` of the global environment.
+.jdv_resource_child <- function(name) {
+  .jdv_resource_entry(
+    .jdv_resource_label(name),
+    .jdv_resource_id(name),
+    .jdv_tree_binding_read(globalenv(), name),
+    depth = 0L,
+    seen = list(globalenv()),
+    hidden = grepl("^\\.", name, useBytes = TRUE)
+  )
+}
+
+# The display-only title of a view opened from a node: the binding name written
+# as an R symbol, or the escaped label for a name that is not valid UTF-8,
+# followed by the steps below it (`x$a`, `x[[2]]`, `e$b`, `obj@s`). It is cut
+# to fit the title limit.
+.jdv_resource_title <- function(name, resolved = NULL) {
   utf8 <- .jdv_resource_utf8(name)
   title <- if (is.null(utf8)) encodeString(name) else .jdv_title_symbol(utf8)
+  for (i in seq_along(resolved$steps)) {
+    title <- .jdv_title_step(
+      title,
+      resolved$steps[[i]],
+      resolved$containers[[i]]
+    )
+  }
   title <- substr(enc2utf8(title), 1L, .jdv_tree_text_limit)
   while (nchar(title, type = "bytes") > .jdv_title_limit) {
     title <- substr(title, 1L, nchar(title) - 1L)
   }
   title
+}
+
+# Resolve a node id to the value it names now. The path is followed from the
+# global environment one step at a time, and each step must fit its container:
+# a slot of an S4 object (checked before the storage type, since an S4 object
+# can be based on a list or an environment), a binding of an environment, or a
+# position in a list, expression or pairlist. Nothing is evaluated. The result
+# has the final read (status and value), the steps, the container and the
+# observed name of each step, and the values on the path for cycle checks. A
+# node that no longer resolves is `unavailable`.
+.jdv_resource_resolve <- function(node) {
+  path <- .jdv_resource_path(node)
+  gone <- function() {
+    query_error("unavailable", "The resource no longer exists.")
+  }
+  read <- .jdv_tree_binding_read(globalenv(), path$root)
+  if (identical(read$status, "unbound")) {
+    gone()
+  }
+  seen <- list(globalenv())
+  containers <- list()
+  observations <- list()
+  for (step in path$steps) {
+    if (!read$status %in% c("value", "forced")) {
+      gone()
+    }
+    value <- read$value
+    # A value that refers back to its own path is listed but not expanded, so
+    # a path through it is not one the listing gives out.
+    if (.jdv_resource_seen(value, seen)) {
+      gone()
+    }
+    seen[[length(seen) + 1L]] <- value
+    info <- .jdv_tree_info(value)
+    expected <- .jdv_resource_child_step(info)
+    if (!identical(expected, step$type)) {
+      gone()
+    }
+    observed <- NULL
+    if (identical(step$type, "slot")) {
+      if (!step$name %in% .jdv_resource_slots(value)) {
+        gone()
+      }
+    } else if (identical(step$type, "index")) {
+      if (info$length < 0 || step$index > info$length) {
+        gone()
+      }
+      observed <- tryCatch(
+        .jdv_tree_vector_names(value, step$index),
+        error = function(error) NULL
+      )
+    }
+    containers[[length(containers) + 1L]] <- value
+    observations[length(observations) + 1L] <- list(observed)
+    read <- tryCatch(
+      .Call(
+        C_jdv_tree_child,
+        value,
+        step$type,
+        if (identical(step$type, "index")) as.double(step$index) else 0,
+        if (identical(step$type, "index")) "" else step$name
+      ),
+      error = function(error) list(status = "error", value = NULL)
+    )
+    if (identical(read$status, "unbound")) {
+      gone()
+    }
+  }
+  # The node itself can be opened, but its children are not listed when it
+  # refers back to its path or sits at the depth limit.
+  expandable <- read$status %in% c("value", "forced") &&
+    length(path$steps) < .jdv_tree_path_limit &&
+    !.jdv_resource_seen(read$value, seen)
+  list(
+    root = path$root,
+    steps = path$steps,
+    read = read,
+    containers = containers,
+    observations = observations,
+    seen = seen,
+    expandable = expandable
+  )
+}
+
+# Whether `value` is the same reference as one of the values in `seen`.
+.jdv_resource_seen <- function(value, seen) {
+  any(vapply(
+    seen,
+    function(previous) .jdv_tree_same_reference(value, previous),
+    logical(1L)
+  ))
+}
+
+# The entry that a listing gives the resolved node, built again from its
+# current value.
+.jdv_resource_resolved_entry <- function(node, resolved) {
+  n <- length(resolved$steps)
+  if (!n) {
+    return(.jdv_resource_child(resolved$root))
+  }
+  step <- resolved$steps[[n]]
+  container <- resolved$containers[[n]]
+  entry <- .jdv_resource_entry(
+    .jdv_resource_step_label(step, container, resolved$observations[[n]]),
+    node,
+    resolved$read,
+    depth = n,
+    seen = resolved$seen,
+    hidden = identical(step$type, "binding") &&
+      grepl("^\\.", step$name, useBytes = TRUE)
+  )
+  attr(entry, "jdv_path_names") <- resolved$observations
+  entry
+}
+
+# The label of a child: its binding or slot name, or for a position the name of
+# the element, or `[[i]]` when it has none.
+.jdv_resource_step_label <- function(step, container, name = NULL) {
+  if (!identical(step$type, "index")) {
+    return(.jdv_resource_label(step$name))
+  }
+  if (is.null(name)) {
+    name <- tryCatch(
+      .jdv_tree_vector_names(container, step$index),
+      error = function(error) NULL
+    )
+  }
+  if (
+    is.character(name) && length(name) == 1L && !is.na(name) && nzchar(name)
+  ) {
+    .jdv_resource_label(name)
+  } else {
+    paste0("[[", format(step$index, scientific = FALSE), "]]")
+  }
+}
+
+# The steps that address the children of `x`, all of them for an environment
+# or an S4 object, whose names are needed to order them, and `offset + 1`
+# through `offset + limit` for a list, expression or pairlist. The result has
+# the total count and, for the page, the steps and, for positions, the element
+# names (NULL when the container has none).
+.jdv_resource_child_steps <- function(x, info, offset, limit) {
+  type <- .jdv_resource_child_step(info)
+  if (is.null(type)) {
+    return(list(total = 0, steps = list(), names = list()))
+  }
+  if (!identical(type, "index")) {
+    names <- if (identical(type, "binding")) {
+      .jdv_resource_names(x)
+    } else {
+      .jdv_resource_slots(x)
+    }
+    total <- length(names)
+    page <- if (offset >= total) {
+      character()
+    } else {
+      names[seq.int(offset + 1, min(total, offset + limit))]
+    }
+    return(list(
+      total = total,
+      steps = lapply(page, function(name) list(type = type, name = name)),
+      names = vector("list", length(page))
+    ))
+  }
+  total <- max(0, info$length)
+  if (offset >= total) {
+    return(list(total = total, steps = list(), names = list()))
+  }
+  indices <- seq.int(offset + 1, min(total, offset + limit))
+  element_names <- tryCatch(
+    .jdv_tree_vector_names(x, indices),
+    error = function(error) NULL
+  )
+  list(
+    total = total,
+    steps = lapply(indices, function(i) list(type = "index", index = i)),
+    names = if (length(element_names) == length(indices)) {
+      as.list(element_names)
+    } else {
+      vector("list", length(indices))
+    }
+  )
+}
+
+# A page of the children of a resolved node. Each entry carries, as the
+# attribute `jdv_path_names`, the observed element name of every step on its
+# path, which a checked listing keeps to validate later selections.
+.jdv_resource_child_page <- function(node, resolved, offset, limit) {
+  x <- resolved$read$value
+  info <- .jdv_tree_info(x)
+  if (.jdv_resource_child_step(info) %in% "index" && info$length < 0) {
+    query_error(
+      "limit_exceeded",
+      "Pairlist is cyclic or exceeds the safe traversal limit."
+    )
+  }
+  listed <- .jdv_resource_child_steps(x, info, offset, limit)
+  depth <- length(resolved$steps) + 1L
+  seen <- c(resolved$seen, list(x))
+  children <- lapply(seq_along(listed$steps), function(k) {
+    step <- listed$steps[[k]]
+    name <- listed$names[[k]]
+    read <- tryCatch(
+      .Call(
+        C_jdv_tree_child,
+        x,
+        step$type,
+        if (identical(step$type, "index")) as.double(step$index) else 0,
+        if (identical(step$type, "index")) "" else step$name
+      ),
+      error = function(error) list(status = "error", value = NULL)
+    )
+    entry <- .jdv_resource_entry(
+      .jdv_resource_step_label(step, x, name),
+      .jdv_resource_child_id(node, step, depth),
+      read,
+      depth = depth,
+      seen = seen,
+      hidden = identical(step$type, "binding") &&
+        grepl("^\\.", step$name, useBytes = TRUE)
+    )
+    attr(entry, "jdv_path_names") <- c(resolved$observations, list(name))
+    entry
+  })
+  last <- offset + length(listed$steps)
+  page <- list(
+    node = node,
+    offset = as.double(offset),
+    children = .jdv_tree_array(children),
+    total_children = as.double(listed$total),
+    next_offset = if (length(children) && last < listed$total) {
+      as.double(last)
+    } else {
+      NULL
+    }
+  )
+  attr(page, "jdv_parent_names") <- resolved$observations
+  attr(page, "jdv_child_step") <- .jdv_resource_child_step(info)
+  page
 }
 
 .jdv_resources_params <- function(params, allowed, required = character()) {
@@ -302,7 +662,7 @@
   params
 }
 
-.jdv_resources_children <- function(params, record = NULL) {
+.jdv_resources_children <- function(params, record = NULL, resolved = NULL) {
   offset <- if (is.null(params[["offset"]])) {
     0
   } else {
@@ -321,20 +681,27 @@
   }
   node <- params[["node"]]
   if (!is.null(node)) {
-    # A node is a leaf: it has no children, but it must still exist.
-    name <- .jdv_resource_name(node)
-    if (
-      identical(.jdv_tree_binding_read(globalenv(), name)$status, "unbound")
-    ) {
-      query_error("unavailable", "The resource no longer exists.")
+    resolved <- resolved %||%
+      if (is.null(record)) {
+        .jdv_resource_resolve(node)
+      } else {
+        .jdv_resource_resolve_checked(node)
+      }
+    if (!is.null(record) && offset > 0) {
+      .jdv_resource_validate_continuation(record, resolved, offset)
     }
-    return(list(
-      node = node,
-      offset = as.double(offset),
-      children = jdv_json_array(),
-      total_children = 0,
-      next_offset = NULL
-    ))
+    if (!isTRUE(resolved$expandable)) {
+      # A node that cannot be read, that refers back to its path, or that sits
+      # at the depth limit has no children listed, but it still exists.
+      return(list(
+        node = node,
+        offset = as.double(offset),
+        children = jdv_json_array(),
+        total_children = 0,
+        next_offset = NULL
+      ))
+    }
+    return(.jdv_resource_child_page(node, resolved, offset, limit))
   }
   names <- .jdv_resource_names()
   total <- length(names)
@@ -375,8 +742,12 @@
     c("node", "mode", "collation", "token"),
     "node"
   )
-  name <- .jdv_resource_name(params$node)
-  .jdv_resource_validate_item(.jdv_resource_token(params), params$node)
+  resolved <- .jdv_resource_validate_item(
+    .jdv_resource_token(params),
+    params$node
+  ) %||%
+    .jdv_resource_resolve(params$node)
+  name <- resolved$root
   mode <- "auto"
   if ("mode" %in% names(params)) {
     mode <- query_string(params$mode, Inf)
@@ -391,10 +762,7 @@
       query_error("invalid_request", "Invalid view collation.")
     }
   }
-  read <- .jdv_tree_binding_read(globalenv(), name)
-  if (identical(read$status, "unbound")) {
-    query_error("unavailable", "The resource no longer exists.")
-  }
+  read <- resolved$read
   if (!read$status %in% c("value", "forced")) {
     query_error(
       "unavailable",
@@ -406,12 +774,14 @@
     )
   }
   x <- read$value
-  # Follow the variable when R can read bindings safely, the value is not a
-  # stream, and the name can be shown in the descriptor; otherwise the view is
-  # a plain view of the current value.
+  # Follow the variable when R can read bindings safely, the node is a binding
+  # of the global environment, the value is not a stream, and the name can be
+  # shown in the descriptor; otherwise the view is a plain view of the current
+  # value. A view opened below a binding does not follow it.
   prepared <- NULL
   if (
-    .jdv_track_supported() &&
+    !length(resolved$steps) &&
+      .jdv_track_supported() &&
       !is.null(.jdv_resource_utf8(name)) &&
       !identical(jdv_source(x)$access, "sequential")
   ) {
@@ -422,7 +792,7 @@
   }
   registered <- .jdv_register_internal(
     x,
-    .jdv_resource_title(name),
+    .jdv_resource_title(name, resolved),
     mode,
     collation,
     emit = FALSE,
