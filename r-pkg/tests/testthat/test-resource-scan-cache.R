@@ -1,0 +1,337 @@
+# The subscription scan reuses the entries of bindings whose fingerprint has
+# not changed. These tests check that it always returns what describing every
+# binding again returns.
+
+scan_cache_check <- function() {
+  expect_identical(.jdv_resources_scan(), .jdv_resources_scan_uncached())
+}
+
+scan_cache_run <- function(code) {
+  code <- paste(code, collapse = "\n")
+  for (expr in parse(text = code, keep.source = FALSE)) {
+    eval(expr, globalenv())
+  }
+}
+
+test_that("only bindings described by stored facts get a fingerprint", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  res_cleanup(c(
+    "jdvres_int",
+    "jdvres_list",
+    "jdvres_fun",
+    "jdvres_df",
+    "jdvres_null",
+    "jdvres_factor",
+    "jdvres_matrix",
+    "jdvres_env",
+    "jdvres_tbl",
+    "jdvres_promise",
+    "jdvres_active",
+    "jdvres_forced"
+  ))
+  scan_cache_run(paste(
+    "jdvres_int <- 1:3; jdvres_list <- list(a = 1); jdvres_fun <- function() 1;",
+    "jdvres_df <- data.frame(x = 1:2); jdvres_null <- NULL;",
+    "jdvres_factor <- factor('a'); jdvres_matrix <- matrix(1:4, 2);",
+    "jdvres_env <- new.env();",
+    "jdvres_tbl <- structure(list(x = 1), class = c('tbl', 'data.frame'));",
+    "delayedAssign('jdvres_promise', 1);",
+    "makeActiveBinding('jdvres_active', function() 1, globalenv());",
+    "delayedAssign('jdvres_forced', 1:2); force(jdvres_forced)"
+  ))
+  names <- c(
+    "jdvres_int",
+    "jdvres_list",
+    "jdvres_fun",
+    "jdvres_df",
+    "jdvres_null",
+    "jdvres_factor",
+    "jdvres_matrix",
+    "jdvres_env",
+    "jdvres_tbl",
+    "jdvres_promise",
+    "jdvres_active",
+    "jdvres_forced",
+    "jdvres_none"
+  )
+  prints <- .Call(C_jdv_resources_fingerprint, globalenv(), names)
+  codes <- stats::setNames(prints$code, names)
+  expect_true(all(
+    codes[
+      c(
+        "jdvres_int",
+        "jdvres_list",
+        "jdvres_fun",
+        "jdvres_df",
+        "jdvres_null",
+        "jdvres_promise",
+        "jdvres_active",
+        "jdvres_forced",
+        "jdvres_none"
+      )
+    ] !=
+      0L
+  ))
+  expect_true(all(
+    codes[c("jdvres_factor", "jdvres_matrix", "jdvres_env", "jdvres_tbl")] == 0L
+  ))
+  expect_false(codes[["jdvres_int"]] == codes[["jdvres_forced"]])
+  expect_identical(prints$a[[1L]], 3)
+  # A fingerprint taken from one read of a binding agrees with the one-pass
+  # fingerprint.
+  for (i in seq_along(names)) {
+    read <- .jdv_tree_binding_read(globalenv(), names[[i]])
+    taken <- .jdv_resources_fingerprint_read(names[[i]], read)
+    expect_identical(
+      c(taken$code, taken$a, taken$b),
+      c(prints$code[[i]], prints$a[[i]], prints$b[[i]])
+    )
+  }
+  # The fingerprint holds numbers only, never a value.
+  expect_true(all(vapply(prints, is.atomic, logical(1L))))
+})
+
+test_that("a data frame is fingerprinted by its column and row counts", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  frame <- function(rows, columns = list(x = 1:3)) {
+    structure(columns, class = "data.frame", row.names = rows)
+  }
+  frames <- list(
+    compact = data.frame(x = 1:3),
+    negative = frame(c(NA_integer_, -3L)),
+    positive = frame(c(NA_integer_, 3L)),
+    integer = frame(2:4),
+    character = frame(c("a", "b", "c")),
+    empty = data.frame(x = integer()),
+    zero_columns = data.frame(x = 1:3)[, 0L],
+    none = structure(list(x = 1:3), class = "data.frame")
+  )
+  names <- paste0("jdvres_frame_", names(frames))
+  res_cleanup(c(names, "jdvres_frame_malformed"))
+  for (i in seq_along(frames)) {
+    assign(names[[i]], frames[[i]], globalenv())
+  }
+  prints <- .Call(C_jdv_resources_fingerprint, globalenv(), names)
+  expect_true(all(prints$code == 0x200L))
+  expect_identical(prints$a, c(1, 1, 1, 1, 1, 1, 0, 1))
+  expect_identical(
+    prints$b,
+    vapply(
+      frames,
+      function(x) as.double(.row_names_info(x, 2L)),
+      0,
+      USE.NAMES = FALSE
+    )
+  )
+  # Row names of an unexpected form are not fingerprinted.
+  malformed <- data.frame(x = 1:2)
+  attr(malformed, "row.names") <- c(NA_integer_, NA_integer_)
+  assign("jdvres_frame_malformed", malformed, globalenv())
+  expect_identical(
+    .Call(
+      C_jdv_resources_fingerprint,
+      globalenv(),
+      "jdvres_frame_malformed"
+    )$code,
+    0L
+  )
+})
+
+test_that("the cached scan always equals describing every binding", {
+  names <- c(
+    "jdvres_a",
+    "jdvres_df",
+    "jdvres_list",
+    "jdvres_lazy",
+    "jdvres_new",
+    "jdvres_cls",
+    ".jdvres_hidden",
+    "jdvres_\u00e9"
+  )
+  res_cleanup(names)
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  steps <- c(
+    "jdvres_a <- 1; jdvres_df <- data.frame(x = 1:3);",
+    "jdvres_list <- list(a = 1, b = 2); .jdvres_hidden <- 1",
+    "jdvres_a <- 2",
+    "jdvres_a <- c(1, 2)",
+    "jdvres_a <- 'text'",
+    "jdvres_a[2] <- 'more'",
+    "dim(jdvres_a) <- c(1L, 2L)",
+    "jdvres_a <- 1:4",
+    "class(jdvres_a) <- 'myclass'",
+    "jdvres_a <- unclass(jdvres_a)",
+    "jdvres_df <- data.frame(x = 4:6)",
+    "jdvres_df <- data.frame(x = 1:5)",
+    "row.names(jdvres_df) <- letters[1:5]",
+    "row.names(jdvres_df) <- LETTERS[1:5]",
+    "jdvres_df$y <- 1",
+    "jdvres_df <- jdvres_df[, 0]",
+    "jdvres_df <- jdvres_df[1:2, , drop = FALSE]",
+    "attr(jdvres_df, 'row.names') <- c(NA_integer_, -2L)",
+    "names(jdvres_list) <- c('c', 'd')",
+    "jdvres_list <- list()",
+    "jdvres_list <- expression(a, b)",
+    "jdvres_list <- function(x) x",
+    "jdvres_list <- sum",
+    "jdvres_list <- NULL",
+    "delayedAssign('jdvres_lazy', 1:3)",
+    "force(jdvres_lazy)",
+    "jdvres_lazy <- 1:3",
+    "makeActiveBinding('jdvres_new', function() 1, globalenv())",
+    "rm(jdvres_new)",
+    "jdvres_new <- globalenv()",
+    "jdvres_new <- new.env()",
+    "jdvres_cls <- structure(list(), class = 'data.frame', row.names = 1:3)",
+    "jdvres_cls <- structure(list(x = 1), class = c('data.frame', 'x'))",
+    "jdvres_\u00e9 <- 1",
+    "jdvres_\u00e9 <- 1:2",
+    "rm(jdvres_a, .jdvres_hidden)"
+  )
+  for (step in steps) {
+    scan_cache_run(step)
+    scan_cache_check()
+    # A second scan is served from the cache and stays equal.
+    scan_cache_check()
+  }
+})
+
+test_that("a binding changed while the scan runs is not cached wrongly", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  # The Arrow table entry calls dim(), which here changes a binding that was
+  # fingerprinted earlier in the same scan.
+  res_cleanup(c("jdvres_a_tbl", "jdvres_z", "dim.Table"))
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  assign("jdvres_z", 1L, envir = globalenv())
+  assign(
+    "jdvres_a_tbl",
+    structure(list(), class = "Table"),
+    envir = globalenv()
+  )
+  scan_cache_run("dim.Table <- function(x) { jdvres_z <<- 1:3; c(1L, 1L) }")
+  label_summary <- function(entries, label) {
+    Filter(function(entry) identical(entry$label, label), entries)[[1L]]$summary
+  }
+  first <- .jdv_resources_scan()
+  expect_identical(label_summary(first, "jdvres_z"), "integer (3)")
+  scan_cache_run("dim.Table <- function(x) c(1L, 1L); jdvres_z <- 1L")
+  scan_cache_check()
+  expect_identical(
+    label_summary(.jdv_resources_scan(), "jdvres_z"),
+    "integer (1)"
+  )
+  scan_cache_check()
+  # The binding is reused from the cache when the method changes it again:
+  # the scan still ends with its current entry.
+  scan_cache_run("dim.Table <- function(x) { jdvres_z <<- 1:5; c(1L, 1L) }")
+  expect_identical(
+    label_summary(.jdv_resources_scan(), "jdvres_z"),
+    "integer (5)"
+  )
+  scan_cache_check()
+})
+
+test_that("a binding that becomes a table during the scan is checked again", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  res_cleanup(c("jdvres_a_tbl", "jdvres_b_tbl", "jdvres_c", "dim.Table"))
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  scan_cache_run(c(
+    "jdvres_a_tbl <- structure(list(), class = 'Table');",
+    "jdvres_b_tbl <- 1L; jdvres_c <- 1L;",
+    "dim.Table <- function(x) c(1L, 1L)"
+  ))
+  .jdv_resources_scan()
+  # The first table turns the reused binding jdvres_b_tbl into a table, whose
+  # description then changes jdvres_c, which was already checked.
+  scan_cache_run(c(
+    "dim.Table <- function(x) {",
+    "  if (!inherits(jdvres_b_tbl, 'Table')) {",
+    "    jdvres_b_tbl <<- structure(list(), class = 'Table')",
+    "  } else {",
+    "    jdvres_c <<- 1:7",
+    "  }",
+    "  c(1L, 1L)",
+    "}"
+  ))
+  entries <- .jdv_resources_scan()
+  summary_of <- function(label) {
+    Filter(function(entry) identical(entry$label, label), entries)[[1L]]$summary
+  }
+  expect_identical(summary_of("jdvres_c"), "integer (7)")
+  scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
+  scan_cache_check()
+})
+
+test_that("methods that keep changing bindings drop the cache", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  res_cleanup(c(paste0("jdvres_t", 1:6), "dim.Table"))
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  scan_cache_run(c(
+    "local(for (i in 2:6) {",
+    "  assign(paste0('jdvres_t', i), 1L, envir = globalenv())",
+    "})",
+    "jdvres_t1 <- structure(list(n = 1L), class = 'Table')",
+    "dim.Table <- function(x) c(1L, 1L)"
+  ))
+  .jdv_resources_scan()
+  expect_false(is.null(.jdv_state$res_cache))
+  # Now each description of a table turns the next binding, which the scan
+  # has reused, into a table: a chain longer than the passes allow.
+  scan_cache_run(c(
+    "dim.Table <- function(x) {",
+    "  n <- x$n + 1L",
+    "  if (n <= 6L) {",
+    "    assign(paste0('jdvres_t', n),",
+    "      structure(list(n = n), class = 'Table'), envir = globalenv())",
+    "  }",
+    "  c(1L, 1L)",
+    "}"
+  ))
+  entries <- .jdv_resources_scan()
+  expect_null(.jdv_state$res_cache)
+  # The listing returned by that scan is still current: the last binding the
+  # chain turned into a table is listed as one.
+  last <- Filter(function(entry) identical(entry$label, "jdvres_t6"), entries)
+  expect_identical(last[[1L]]$kind, "table")
+  # The next scan describes everything again and agrees with a full one.
+  scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
+  scan_cache_check()
+})
+
+test_that("the cache holds display metadata only and ends with the session", {
+  res_session()
+  res_assign(jdvres_big = seq_len(1e5) + 0)
+  expect_identical(
+    res_rpc("resources/subscribe", list(enabled = TRUE))$result$enabled,
+    TRUE
+  )
+  cache <- .jdv_state$res_cache
+  expect_false(is.null(cache))
+  at <- match("jdvres_big", cache$names)
+  entry <- cache$entries[[at]]
+  expect_identical(entry, .jdv_resource_child("jdvres_big"))
+  if (.jdv_track_supported()) {
+    expect_identical(entry$summary, "double (100000)")
+  } else {
+    expect_identical(entry$unavailable, "opaque_binding")
+  }
+  # The cache keeps the entry and numbers, nothing as large as the value.
+  expect_lt(as.numeric(utils::object.size(entry)), 1e4)
+  expect_setequal(names(cache), c("names", "entries", "code", "a", "b"))
+  for (field in c("names", "code", "a", "b")) {
+    expect_true(is.atomic(cache[[field]]))
+    expect_length(cache[[field]], length(cache$entries))
+  }
+  jdv_disconnect()
+  expect_null(.jdv_state$res_cache)
+})

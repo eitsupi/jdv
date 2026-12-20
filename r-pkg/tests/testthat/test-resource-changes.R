@@ -370,7 +370,9 @@ test_that("an older R reports name and state changes", {
       } else {
         list(status = "opaque", value = NULL)
       }
-    }
+    },
+    # The fingerprint does not see the mocked state, so nothing is reused.
+    .jdv_resources_fingerprint = function(names) NULL
   )
   chg_assign(jdvchg_state = 1)
   chg_subscribe()

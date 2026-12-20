@@ -5,9 +5,11 @@
 # Every node names a binding or a position, not a value: the id is resolved
 # again from the global environment for each request, so a reassigned binding
 # opens its current value and a removed one is unavailable. Bindings are read
-# only through .jdv_tree_binding_read(), which never evaluates a promise or an
-# active binding, and nothing here calls jdv_source() or another user-visible
-# S3 generic while listing.
+# through .jdv_tree_binding_read() or, for the subscription scan, the C
+# fingerprint routines, which never evaluate a promise or an active binding.
+# Listing calls no jdv_source() method and no user-visible S3 generic, except
+# the dim(), names() or length() method of a known table of another package
+# (see .jdv_source_foreign()).
 
 .jdv_resource_id_limit <- 16384L
 .jdv_resource_page_limit <- 500L
@@ -367,12 +369,16 @@
   if (is.null(utf8)) encodeString(name) else utf8
 }
 
-# One child entry for the binding `name` of the global environment.
-.jdv_resource_child <- function(name) {
+# One child entry for the binding `name` of the global environment, built from
+# `read`, a read of the binding without evaluating it.
+.jdv_resource_child <- function(
+  name,
+  read = .jdv_tree_binding_read(globalenv(), name)
+) {
   .jdv_resource_entry(
     .jdv_resource_label(name),
     .jdv_resource_id(name),
-    .jdv_tree_binding_read(globalenv(), name),
+    read,
     depth = 0L,
     seen = list(globalenv()),
     hidden = grepl("^\\.", name, useBytes = TRUE)
@@ -852,14 +858,133 @@
 # each top-level task with the one it saw last, and tells the host once when it
 # differs. The comparison uses exactly what the listing shows for a binding
 # (.jdv_resource_child()), so it reads bindings without evaluating them and
-# calls no S3 or S4 method, and it holds no value, only display metadata.
+# calls no S3 or S4 method apart from those of the tables of other packages
+# (see .jdv_source_foreign()), and it holds no value, only display metadata
+# and the fingerprints described below.
 
 .jdv_resource_changed_message <- '{"method":"resources/changed","params":{}}'
 
 # The display metadata of every binding of the global environment, in a fixed
 # order that does not depend on the locale or on the order ls() returns. The
 # page order of the listing is not needed here, only a repeatable one.
+#
+# Describing every binding again after each task costs far more than the scan
+# itself, so the entries of the previous scan are reused. A fingerprint from C
+# (see C_jdv_resources_fingerprint) records, for a binding whose entry is
+# decided by a few stored facts, its read status, type and stored length, or
+# for a plain data frame its column and row counts. An entry is reused only when the binding has the same name and a
+# nonzero fingerprint equal to the one taken from the read the entry was built
+# from; every other binding, such as an object with a class or `dim`, an S4
+# object, an environment or a table of another package, is described again
+# each time. The result is therefore the list that describing every binding
+# would give. Only the entries and the names and numbers of the fingerprints
+# are kept, never a value.
 .jdv_resources_scan <- function() {
+  names <- .jdv_resources_scan_names()
+  prints <- .jdv_resources_fingerprint(names)
+  if (is.null(prints)) {
+    .jdv_state$res_cache <- NULL
+    return(lapply(names, .jdv_resource_child))
+  }
+  entries <- vector("list", length(names))
+  reuse <- logical(length(names))
+  cache <- .jdv_state$res_cache
+  if (!is.null(cache)) {
+    at <- match(names, cache$names)
+    reuse <- !is.na(at) & prints$code != 0L
+    old <- at[reuse]
+    reuse[reuse] <- cache$code[old] == prints$code[reuse] &
+      cache$a[old] == prints$a[reuse] &
+      cache$b[old] == prints$b[reuse]
+    entries[reuse] <- cache$entries[at[reuse]]
+  }
+  # A binding that is described again gets the fingerprint of the very read its
+  # entry is built from, not the one taken above: a method called while other
+  # bindings are described can change it in between.
+  code <- prints$code
+  a <- prints$a
+  b <- prints$b
+  describe <- function(i) {
+    read <- .jdv_tree_binding_read(globalenv(), names[[i]])
+    entries[[i]] <<- .jdv_resource_child(names[[i]], read)
+    taken <- .jdv_resources_fingerprint_read(names[[i]], read)
+    code[[i]] <<- taken$code
+    a[[i]] <<- taken$a
+    b[[i]] <<- taken$b
+  }
+  for (i in which(!reuse)) {
+    describe(i)
+  }
+  # Describing a binding without a fingerprint may run a method of a table of
+  # another package, which may change any binding. Check every fingerprinted
+  # entry once more and describe again those that no longer match, until a
+  # pass describes only fingerprinted bindings, which runs no method; the
+  # entries then agree with the bindings as the scan ends. Methods that keep
+  # changing bindings end the checks after a few passes: the cache is then
+  # dropped and every binding is described again without it, as a scan without
+  # the cache would.
+  ran_method <- any(code[!reuse] == 0L)
+  passes <- 0L
+  while (ran_method && passes < .jdv_resources_scan_passes) {
+    passes <- passes + 1L
+    again <- .jdv_resources_fingerprint(names)
+    stale <- if (is.null(again)) {
+      code != 0L
+    } else {
+      code != 0L & (again$code != code | again$a != a | again$b != b)
+    }
+    stale <- which(stale)
+    for (i in stale) {
+      describe(i)
+    }
+    ran_method <- any(code[stale] == 0L)
+  }
+  if (ran_method) {
+    .jdv_state$res_cache <- NULL
+    return(lapply(names, .jdv_resource_child))
+  }
+  .jdv_state$res_cache <- list(
+    names = names,
+    entries = entries,
+    code = code,
+    a = a,
+    b = b
+  )
+  entries
+}
+
+# The fingerprint of one read of a binding, or code 0 (never reused) when it
+# cannot be taken.
+.jdv_resources_fingerprint_read <- function(name, read) {
+  tryCatch(
+    .Call(
+      C_jdv_resources_fingerprint_read,
+      name,
+      as.character(read$status),
+      read$value
+    ),
+    error = function(error) list(code = 0L, a = 0, b = 0)
+  )
+}
+
+# The most passes that check reused entries again within one scan.
+.jdv_resources_scan_passes <- 4L
+
+# The fingerprints of the global environment bindings `names`, or NULL when
+# they cannot be taken, in which case nothing is reused.
+.jdv_resources_fingerprint <- function(names) {
+  tryCatch(
+    .Call(C_jdv_resources_fingerprint, globalenv(), names),
+    error = function(error) NULL
+  )
+}
+
+# The same list without the cache, for tests that compare the two.
+.jdv_resources_scan_uncached <- function() {
+  lapply(.jdv_resources_scan_names(), .jdv_resource_child)
+}
+
+.jdv_resources_scan_names <- function() {
   names <- base::ls(envir = globalenv(), all.names = TRUE, sorted = FALSE)
   if (length(names) > 1L) {
     names <- tryCatch(
@@ -867,7 +992,7 @@
       error = function(error) names
     )
   }
-  lapply(names, .jdv_resource_child)
+  names
 }
 
 # Forget the subscription of the ended session, and stop the task callback when
@@ -879,6 +1004,7 @@
   was_subscribed <- isTRUE(.jdv_state$res_subscribed)
   .jdv_state$res_subscribed <- FALSE
   .jdv_state$res_baseline <- NULL
+  .jdv_state$res_cache <- NULL
   .jdv_state$res_pending <- FALSE
   if (was_subscribed && !.jdv_track_active()) {
     .jdv_track_remove_callback()

@@ -33,6 +33,7 @@
   state$tracking <- FALSE
   state$res_subscribed <- FALSE
   state$res_baseline <- NULL
+  state$res_cache <- NULL
   state$res_pending <- FALSE
   state$res_polling <- FALSE
   state$unloading <- FALSE

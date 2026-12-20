@@ -1203,27 +1203,37 @@
 #' `invalid_request`; other members are ignored.
 #'
 #' While subscribed, R compares the listing with the one it saw last. It
-#' compares what the root shows for each binding: the name and id, `kind`,
-#' `class`, `type`, `summary`, `hidden`, `unavailable`, and `viewable`. A
-#' binding that is added, removed, or listed differently, such as a new class,
-#' other dimensions, or a promise that was forced and can now be opened, makes R
-#' queue `resources/changed`. Before R 4.6.0 the comparison still sees names and
+#' compares the whole root entry of each binding: `label` and `id` (which follow
+#' from the name), `kind`, `class`, `type`, `summary`, `has_children`, `length`,
+#' `dim`, `hidden`, `unavailable`, and `viewable`. A binding that is added,
+#' removed, or listed differently, such as a new class, other dimensions, or a
+#' promise that was forced and can now be opened, makes R queue
+#' `resources/changed`. Before R 4.6.0 the comparison still sees names and
 #' whether a binding is an active binding. Because the listing does not show
 #' scalar values, a reassignment that is displayed the same, such as `x <- 1`
 #' followed by `x <- 2`, is not reported; a view opened from the variable is
 #' kept current by tracking, and opening always reads the current value. R keeps
-#' only this display metadata, not the values, and reads bindings the way the
+#' this display metadata and, to decide what to reuse (below), the names and a
+#' few numbers per binding, but never the values. It reads bindings the way the
 #' listing does: it does not evaluate a promise or an active binding and does
-#' not call an S3 or S4 method of a value.
+#' not call an S3 or S4 method of a value, apart from the methods of the tables
+#' of other packages described above.
 #'
 #' R looks after each top-level task has completed, and also at each call of
 #' `jdv_rpc(NULL)`, whether the task succeeded or not. A change inside a
 #' function, or in the middle of a long task such as `Sys.sleep()`, is seen only
 #' after the task ends. R does not look while a request or refresh is running or
-#' the transport is busy; the next look covers it. The cost is proportional to
-#' the number of bindings in the global environment: every task of a subscribed
-#' session lists all of them, whatever the page size, and there is no strict
-#' time limit.
+#' the transport is busy; the next look covers it. Every look of a subscribed
+#' session reads all bindings of the global environment, whatever the page size,
+#' and there is no strict time limit. To keep this cheap, R reuses the entry of
+#' a binding with an ASCII name when a few stored facts, read together with the
+#' value the entry was built from, are unchanged: the read state, the type and
+#' stored length of a value without a class, `dim`, or S4 bit, or for a list
+#' whose class is exactly `data.frame` its column and row counts. Every other
+#' binding, such as an object with a class, an environment, or a table of
+#' another package, is described again at each look, as is every binding at the
+#' first look of a subscription, so their cost stays proportional to their
+#' number. The result is the same as describing every binding again.
 #'
 #' At most one `resources/changed` waits in the notification queue. While one
 #' has not been taken, by the transport that sends the queue or by
