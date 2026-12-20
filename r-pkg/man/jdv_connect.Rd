@@ -36,6 +36,9 @@ or \code{NULL} if there has been none. Values include \code{"disconnect"}
 (\code{\link[=jdv_disconnect]{jdv_disconnect()}}), \code{"last_view_closed"}, \code{"peer_closed"},
 \code{"send_failed"}, \code{"register_failed"}, \code{"notification_overflow"}, and
 \code{"unloaded"}.
+\item \code{session}: the \code{session} id of the current session's \code{hello}, or \code{NULL}
+when no session has sent one. Each session gets a new id, so a host can
+tell whether the session it started is still the current one.
 }
 }
 \description{

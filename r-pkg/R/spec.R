@@ -1456,7 +1456,10 @@
 #' outbound byte limit and are not revalidated with the request parser's node or
 #' object-member limits.
 #'
-#' The R producer generates session ids as `r-<pid>-<connection counter>` and
+#' The R producer generates session ids as
+#' `r-<pid>-<load time>-<load nonce>-<connection counter>`, where the load time
+#' and nonce are chosen each time the package namespace is loaded, so that ids
+#' are not reused after the package is loaded again in the same process. It
 #' does not use or change R's random state. It identifies itself as jdv running
 #' on R and sets `wake: true`. Its grid descriptors send all eight known
 #' capability flags. The R API emits `hello` on explicit connect or with the
@@ -1483,7 +1486,9 @@
 #' checked again before publishing a result. Releases requested inside an active
 #' producer callback are deferred until that callback finishes. The synchronous
 #' [jdv_rpc()] API rejects `stream/next` before consuming the producer; the
-#' local transport uses its private binary-capable entry point.
+#' binary-capable [jdv_rpc_response()] API exposes the JSON response header and
+#' raw body to embedding hosts. The local transport uses the same page producer
+#' and writes its own wire framing.
 #'
 #'
 #'

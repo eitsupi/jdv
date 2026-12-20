@@ -25,7 +25,8 @@ until the next command. A JSON request string is handled synchronously as an
 embedding API and remains independent of the transport. Notifications such as
 \code{wake} and \code{cancel} return \code{NULL}. The response never carries notifications:
 an embedding host takes them with \code{\link[=jdv_notifications]{jdv_notifications()}} and delivers them
-before the response.
+before the response. Use \code{\link[=jdv_rpc_response]{jdv_rpc_response()}} to receive a binary response to
+a request such as \code{stream/next}.
 }
 \section{Driving requests from a script}{
 
