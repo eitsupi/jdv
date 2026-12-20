@@ -1,91 +1,3 @@
-# Bindings created by these tests start with this prefix, so the checks ignore
-# whatever else the global environment holds.
-res_prefix <- "jdvres_"
-
-# Assign bindings in the global environment and remove them when the test
-# ends. Pass promises and active bindings through res_assign_special().
-res_assign <- function(..., .env = parent.frame()) {
-  skip_if_not_installed("withr")
-  values <- list(...)
-  for (name in names(values)) {
-    assign(name, values[[name]], envir = globalenv())
-  }
-  withr::defer(
-    suppressWarnings(rm(list = names(values), envir = globalenv())),
-    envir = .env
-  )
-  invisible(names(values))
-}
-
-res_cleanup <- function(names, .env = parent.frame()) {
-  skip_if_not_installed("withr")
-  withr::defer(
-    suppressWarnings(rm(list = names, envir = globalenv())),
-    envir = .env
-  )
-}
-
-# An embedded session that has no views, which is what a host sees right after
-# it connects.
-res_session <- function(.env = parent.frame()) {
-  skip_if_not_installed("withr")
-  jdv_disconnect()
-  withr::defer(jdv_disconnect(), envir = .env)
-  first <- jdv_register(mtcars)
-  jdv_close(first$id)
-  jdv_notifications()
-  invisible(NULL)
-}
-
-res_rpc <- function(method, params = NULL, id = "res-1") {
-  request <- list(id = id, method = method)
-  if (!is.null(params)) {
-    request$params <- if (length(params)) params else jdv_json_object()
-  }
-  .jdv_json_parse(jdv_rpc(.jdv_json_encode(request)))
-}
-
-res_children <- function(...) {
-  res_rpc("resources/children", list(...))
-}
-
-# Every child of the root, paging through next_offset.
-res_all <- function(limit = 500) {
-  children <- list()
-  offset <- 0
-  repeat {
-    response <- res_children(offset = offset, limit = limit)
-    expect_null(response$error)
-    children <- c(children, response$result$children)
-    if (is.null(response$result$next_offset)) {
-      break
-    }
-    offset <- response$result$next_offset
-  }
-  children
-}
-
-res_mine <- function(children = res_all()) {
-  keep <- vapply(
-    children,
-    function(child) grepl("^\\.?jdvres_", child$label),
-    logical(1L)
-  )
-  children[keep]
-}
-
-res_by_label <- function(children = res_mine()) {
-  stats::setNames(children, vapply(children, `[[`, "", "label"))
-}
-
-res_text <- function(x) {
-  paste(unlist(x), collapse = " ")
-}
-
-res_methods <- function(messages = jdv_notifications()) {
-  notification_methods(messages)
-}
-
 test_that("the root lists global bindings with kind, summary, and class", {
   skip_if_not(.jdv_track_supported(), "reading bindings needs R 4.6.0 or later")
   res_session()
@@ -133,10 +45,17 @@ test_that("the root lists global bindings with kind, summary, and class", {
       jdvres_self = "object"
     )
   )
+  expandable <- c("jdvres_df", "jdvres_list", "jdvres_env")
   for (child in listed) {
-    expect_false(child$has_children)
+    expect_identical(child$has_children, child$label %in% expandable)
     expect_true(child$viewable)
-    expect_null(child$unavailable)
+    # The global environment itself is not listed again below one of its
+    # bindings.
+    if (identical(child$label, "jdvres_self")) {
+      expect_identical(child$unavailable, "cycle")
+    } else {
+      expect_null(child$unavailable)
+    }
     expect_null(child$hidden)
     expect_identical(child$id, paste0("b:", child$label))
     expect_lte(nchar(child$summary), 1000L)
@@ -1376,25 +1295,30 @@ test_that(
     value <- list(list(1), list(2))
     names(value) <- c(long, long)
     res_assign(jdvres_path = value)
-    parent <- .jdv_resource_child_id(
-      "b:jdvres_path",
-      list(type = "index", index = 2),
-      1
+    root <- res_children(want_token = TRUE)$result
+    top <- res_child_of(root, "jdvres_path")
+    first <- res_children(node = top$id, token = root$token)$result
+    second <- res_children(
+      node = first$children[[2]]$id,
+      token = first$token
+    )$result
+    node <- second$children[[1]]$id
+    expect_identical(
+      attr(.jdv_state$res_pages[[second$token]]$items[[1]], "jdv_path_names"),
+      list(long, NULL)
     )
-    node <- .jdv_resource_child_id(parent, list(type = "index", index = 1), 2)
-    item <- list(id = node)
-    attr(item, "jdv_path_names") <- list(long, NULL)
-    .jdv_resource_remember(
-      list(token = "test", node = parent, children = list(item)),
-      2000
-    )
-    record <- .jdv_state$res_pages[["test"]]
-    expect_invisible(.jdv_resource_validate_item(record, node))
+    expect_null(res_rpc(
+      "resources/open",
+      list(node = node, token = second$token)
+    )$error)
     names(value)[2] <- paste0(long, "b")
     assign("jdvres_path", value, globalenv())
-    expect_error(
-      .jdv_resource_validate_item(record, node),
-      class = "jdv_query_error"
+    expect_identical(
+      res_rpc(
+        "resources/open",
+        list(node = node, token = second$token)
+      )$error$details$reason,
+      "stale"
     )
     expect_length(.jdv_state$res_pages, 0)
   }
