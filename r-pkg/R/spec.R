@@ -1214,16 +1214,23 @@
 #' kept current by tracking, and opening always reads the current value. R keeps
 #' only this display metadata, not the values, and reads bindings the way the
 #' listing does: it does not evaluate a promise or an active binding and does
-#' not call an S3 or S4 method of a value.
+#' not call an S3 or S4 method of a value, apart from the methods of the tables
+#' of other packages described above.
 #'
 #' R looks after each top-level task has completed, and also at each call of
 #' `jdv_rpc(NULL)`, whether the task succeeded or not. A change inside a
 #' function, or in the middle of a long task such as `Sys.sleep()`, is seen only
 #' after the task ends. R does not look while a request or refresh is running or
-#' the transport is busy; the next look covers it. The cost is proportional to
-#' the number of bindings in the global environment: every task of a subscribed
-#' session lists all of them, whatever the page size, and there is no strict
-#' time limit.
+#' the transport is busy; the next look covers it. Every look of a subscribed
+#' session reads all bindings of the global environment, whatever the page size,
+#' and there is no strict time limit. To keep this cheap, R reuses the displayed
+#' entry of a binding when a few stored facts it was built from are unchanged:
+#' the read state, the type and stored length of a value without a class, `dim`,
+#' or S4 bit, and the column count and stored row names of a plain data frame.
+#' Every other binding, such as an object with a class, an environment, or a
+#' table of another package, is described again at each look, so its cost stays
+#' proportional to the number of such bindings. The result is the same as
+#' describing every binding again.
 #'
 #' At most one `resources/changed` waits in the notification queue. While one
 #' has not been taken, by the transport that sends the queue or by

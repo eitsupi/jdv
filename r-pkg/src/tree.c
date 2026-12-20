@@ -448,3 +448,166 @@ SEXP C_jdv_binding_read(SEXP ref, SEXP name)
     UNPROTECT(1);
     return out;
 }
+
+/*
+ * Fingerprints of the bindings of `env` named in `names`, for the resource
+ * tree subscription. A binding whose root entry is decided by a few stored
+ * facts gets a nonzero code and up to three numbers; any binding whose entry
+ * may depend on anything else gets code 0 and must be described again. The
+ * fingerprint is never a value: no element, attribute or reference is kept.
+ * Nothing is evaluated: promises and active bindings are only classified, as
+ * in tree_binding_result().
+ *
+ * Codes: 1 unbound, 2 missing, 3 delayed, 4 active, 5 opaque (R before
+ * 4.6.0); 0x100 + SEXPTYPE for a value without a class attribute, a dim
+ * attribute or the S4 bit, with 0x1000 added when the binding is a forced
+ * promise (`a` is the stored length); 0x200 for a plain data frame (`a` is
+ * the column count, `b` and `c` describe the stored row names).
+ */
+#define FINGERPRINT_REBUILD 0
+#define FINGERPRINT_PLAIN 0x100
+#define FINGERPRINT_DATA_FRAME 0x200
+#define FINGERPRINT_FORCED 0x1000
+
+static int fingerprint_ascii_name(SEXP name)
+{
+    if (name == NA_STRING) return 0;
+    const unsigned char *bytes = (const unsigned char *)CHAR(name);
+    for (; *bytes; bytes++) {
+        if (*bytes >= 0x80) return 0;
+    }
+    return 1;
+}
+
+static int fingerprint_plain_type(SEXPTYPE type)
+{
+    switch (type) {
+    case NILSXP: case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP:
+    case STRSXP: case RAWSXP: case VECSXP: case EXPRSXP: case CLOSXP:
+    case BUILTINSXP: case SPECIALSXP:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+#if JDV_HAS_R46_API
+static SEXP fingerprint_row_names_visit(SEXP tag, SEXP value, void *data)
+{
+    if (tag == R_RowNamesSymbol) {
+        *(SEXP *)data = value;
+        return value;
+    }
+    return NULL;
+}
+#endif
+
+/* The stored `row.names` attribute, without expanding the compact form. */
+static SEXP fingerprint_row_names(SEXP x)
+{
+    SEXP found = R_NilValue;
+#if JDV_HAS_R46_API
+    R_mapAttrib(x, fingerprint_row_names_visit, &found);
+#else
+    for (SEXP node = ATTRIB(x); node != R_NilValue; node = CDR(node)) {
+        if (TAG(node) == R_RowNamesSymbol) {
+            found = CAR(node);
+            break;
+        }
+    }
+#endif
+    return found;
+}
+
+static int fingerprint_value(SEXP x, double *a, double *b, double *c)
+{
+    if (Rf_isS4(x) || Rf_getAttrib(x, R_DimSymbol) != R_NilValue)
+        return FINGERPRINT_REBUILD;
+    SEXPTYPE type = TYPEOF(x);
+    SEXP klass = Rf_getAttrib(x, R_ClassSymbol);
+    if (klass == R_NilValue) {
+        if (!fingerprint_plain_type(type)) return FINGERPRINT_REBUILD;
+        *a = tree_vector_type(type) ? (double)XLENGTH(x) : 0.0;
+        return FINGERPRINT_PLAIN + (int)type;
+    }
+    if (type != VECSXP || TYPEOF(klass) != STRSXP || XLENGTH(klass) != 1 ||
+        STRING_ELT(klass, 0) == NA_STRING ||
+        strcmp(CHAR(STRING_ELT(klass, 0)), "data.frame") != 0) {
+        return FINGERPRINT_REBUILD;
+    }
+    SEXP rows = fingerprint_row_names(x);
+    *a = (double)XLENGTH(x);
+    if (rows == R_NilValue) {
+        *b = 0.0;
+        *c = 0.0;
+    } else if (TYPEOF(rows) == INTSXP && !ALTREP(rows) && XLENGTH(rows) == 2 &&
+               INTEGER(rows)[0] == NA_INTEGER) {
+        /* The compact form c(NA, n). */
+        *b = (double)INTEGER(rows)[1];
+        *c = 1.0;
+    } else if (tree_vector_type(TYPEOF(rows))) {
+        *b = (double)XLENGTH(rows);
+        *c = 2.0 + (double)TYPEOF(rows);
+    } else {
+        return FINGERPRINT_REBUILD;
+    }
+    return FINGERPRINT_DATA_FRAME;
+}
+
+SEXP C_jdv_resources_fingerprint(SEXP env, SEXP names)
+{
+    if (TYPEOF(env) != ENVSXP || TYPEOF(names) != STRSXP)
+        Rf_error("invalid resource fingerprint request");
+    R_xlen_t n = XLENGTH(names);
+    const char *fields[] = {"code", "a", "b", "c"};
+    SEXP out = PROTECT(named_list(4, fields));
+    SEXP code = PROTECT(Rf_allocVector(INTSXP, n));
+    SEXP a = PROTECT(Rf_allocVector(REALSXP, n));
+    SEXP b = PROTECT(Rf_allocVector(REALSXP, n));
+    SEXP c = PROTECT(Rf_allocVector(REALSXP, n));
+    int *code_p = INTEGER(code);
+    double *a_p = REAL(a), *b_p = REAL(b), *c_p = REAL(c);
+    for (R_xlen_t i = 0; i < n; i++) {
+        if ((i & 1023) == 1023) R_CheckUserInterrupt();
+        a_p[i] = 0.0;
+        b_p[i] = 0.0;
+        c_p[i] = 0.0;
+        code_p[i] = FINGERPRINT_REBUILD;
+        SEXP name = STRING_ELT(names, i);
+        if (!fingerprint_ascii_name(name) || CHAR(name)[0] == '\0') continue;
+        SEXP symbol = Rf_installChar(name);
+#if JDV_HAS_R46_API
+        switch (R_GetBindingType(symbol, env)) {
+        case R_BindingTypeValue:
+            code_p[i] = fingerprint_value(
+                R_getVarEx(symbol, env, FALSE, R_NilValue),
+                &a_p[i], &b_p[i], &c_p[i]);
+            break;
+        case R_BindingTypeForced: {
+            int value_code = fingerprint_value(
+                R_getVarEx(symbol, env, FALSE, R_NilValue),
+                &a_p[i], &b_p[i], &c_p[i]);
+            code_p[i] = value_code == FINGERPRINT_REBUILD
+                ? FINGERPRINT_REBUILD
+                : value_code + FINGERPRINT_FORCED;
+            break;
+        }
+        case R_BindingTypeUnbound: code_p[i] = 1; break;
+        case R_BindingTypeMissing: code_p[i] = 2; break;
+        case R_BindingTypeDelayed: code_p[i] = 3; break;
+        case R_BindingTypeActive: code_p[i] = 4; break;
+        default: code_p[i] = FINGERPRINT_REBUILD; break;
+        }
+#else
+        if (!R_existsVarInFrame(env, symbol)) code_p[i] = 1;
+        else if (R_BindingIsActive(symbol, env)) code_p[i] = 4;
+        else code_p[i] = 5;
+#endif
+    }
+    SET_VECTOR_ELT(out, 0, code);
+    SET_VECTOR_ELT(out, 1, a);
+    SET_VECTOR_ELT(out, 2, b);
+    SET_VECTOR_ELT(out, 3, c);
+    UNPROTECT(5);
+    return out;
+}

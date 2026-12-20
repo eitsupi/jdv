@@ -859,7 +859,57 @@
 # The display metadata of every binding of the global environment, in a fixed
 # order that does not depend on the locale or on the order ls() returns. The
 # page order of the listing is not needed here, only a repeatable one.
+#
+# Describing every binding again after each task costs far more than the scan
+# itself, so the entries of the previous scan are reused. A fingerprint from C
+# (see C_jdv_resources_fingerprint) records, for a binding whose entry is
+# decided by a few stored facts, its read status, type, stored length and, for
+# a plain data frame, its column count and stored row names. An entry is
+# reused only when the binding has the same name and a nonzero fingerprint
+# equal to the one it was built with; every other binding, such as an object
+# with a class or `dim`, an S4 object, an environment or a table of another
+# package, is described again each time. The result is therefore the list that
+# describing every binding would give, and only display metadata is kept.
 .jdv_resources_scan <- function() {
+  names <- .jdv_resources_scan_names()
+  prints <- .jdv_resources_fingerprint(names)
+  if (is.null(prints)) {
+    .jdv_state$res_cache <- NULL
+    return(lapply(names, .jdv_resource_child))
+  }
+  entries <- vector("list", length(names))
+  reuse <- logical(length(names))
+  cache <- .jdv_state$res_cache
+  if (!is.null(cache)) {
+    at <- match(names, cache$names)
+    reuse <- !is.na(at) & prints$code != 0L
+    old <- at[reuse]
+    reuse[reuse] <- cache$code[old] == prints$code[reuse] &
+      cache$a[old] == prints$a[reuse] &
+      cache$b[old] == prints$b[reuse] &
+      cache$c[old] == prints$c[reuse]
+    entries[reuse] <- cache$entries[at[reuse]]
+  }
+  entries[!reuse] <- lapply(names[!reuse], .jdv_resource_child)
+  .jdv_state$res_cache <- c(list(names = names, entries = entries), prints)
+  entries
+}
+
+# The fingerprints of the global environment bindings `names`, or NULL when
+# they cannot be taken, in which case nothing is reused.
+.jdv_resources_fingerprint <- function(names) {
+  tryCatch(
+    .Call(C_jdv_resources_fingerprint, globalenv(), names),
+    error = function(error) NULL
+  )
+}
+
+# The same list without the cache, for tests that compare the two.
+.jdv_resources_scan_uncached <- function() {
+  lapply(.jdv_resources_scan_names(), .jdv_resource_child)
+}
+
+.jdv_resources_scan_names <- function() {
   names <- base::ls(envir = globalenv(), all.names = TRUE, sorted = FALSE)
   if (length(names) > 1L) {
     names <- tryCatch(
@@ -867,7 +917,7 @@
       error = function(error) names
     )
   }
-  lapply(names, .jdv_resource_child)
+  names
 }
 
 # Forget the subscription of the ended session, and stop the task callback when
@@ -879,6 +929,7 @@
   was_subscribed <- isTRUE(.jdv_state$res_subscribed)
   .jdv_state$res_subscribed <- FALSE
   .jdv_state$res_baseline <- NULL
+  .jdv_state$res_cache <- NULL
   .jdv_state$res_pending <- FALSE
   if (was_subscribed && !.jdv_track_active()) {
     .jdv_track_remove_callback()
