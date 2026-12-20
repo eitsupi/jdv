@@ -1109,41 +1109,49 @@
 #' `has_children: false`, since their internals are not useful to browse, and
 #' are explored by opening them: `resources/children` on one returns an empty
 #' page, and an id that continues below it is `unavailable`. Their size is read
-#' with the package's own [dim()], [names()], or [length()] method, which reads
-#' no data and runs no query, but may resolve a schema. These are the only
-#' methods a listing calls, and only for an object whose first class is one of
-#' these classes or the package's own subclass of one. That keeps out subclasses
-#' defined elsewhere, but the methods are dispatched as usual, so it does not
-#' prove where a method comes from: an object that imitates one of these
-#' classes, or a replaced method, can run other code. For an Arrow `Table` or
-#' `RecordBatch` and a Polars data frame, `dim` and the summary give the rows
-#' and columns from [dim()]. An Arrow reader and a Polars lazy frame give
-#' [dim()] too, which reports unknown rows; for a lazy frame it resolves the
-#' schema, which may read the metadata of the files it scans. For an Arrow
-#' dataset or query, [dim()] may run a scan or the query to count the rows, so
-#' only the columns are counted, from [names()]. Unknown rows are `null` in
-#' `dim` and `?` in the summary, as in `FileSystemDataset [? × 3]`. A Polars
-#' series gives `length` from [length()]. A nanoarrow stream is described by its
-#' class alone. If a method fails or returns something other than counts, the
-#' size is omitted. The R extension fields `class` and `type` have the same
-#' meaning as in `object/children`. The R extension field `length` is the stored
-#' length of an atomic vector, list, expression, or pairlist, and `dim` is the
-#' stored `dim` attribute of an array, or the rows and columns of a data frame
-#' or of a table of another package as described above. Both are omitted when
-#' they cannot be read cheaply, for example a `dim` that is not a plain integer
-#' vector of at most 32 values. Except for those tables, neither calls
-#' [length()], [dim()], or [nrow()], so for any other class they describe the
-#' stored object, not the logical size that the class may report. `summary` is
-#' at most 1,000 code points and, apart from those tables, is built without
-#' calling any S3 or S4 method defined for the value, because the root is listed
-#' without the user choosing individual objects: it never reads elements, calls
-#' [format()], or calls a generic such as [length()], [dim()], [names()], or
-#' `[`. It is the class (or type) name followed by the stored size:
-#' `data.frame [32 × 11]` (rows and columns), `matrix double [3 × 4]`,
-#' `double (100)`, `factor (150)`, `list (5)`, `function`, `environment` (no
-#' binding count), and the class name of an S4 object. A length is the stored
-#' length of the object, not the result of a user-defined [length()] method. The
-#' summary after a value is opened with `object/children` is unchanged.
+#' with the package's own [dim()], [names()], or [length()] method, and only
+#' when that method reads metadata the object already holds: a size that could
+#' need a scan, a query, schema inference, or I/O to compute is left out, even
+#' if the package would cache it. These are the only methods a listing calls,
+#' and only for an object whose first class is one of these classes or the
+#' package's own subclass of one. That keeps out subclasses defined elsewhere,
+#' but the methods are dispatched as usual, so it does not prove where a method
+#' comes from: an object that imitates one of these classes, or a replaced
+#' method, can run other code. For an Arrow `Table` or `RecordBatch` and a
+#' Polars data frame, `dim` and the summary give the rows and columns from
+#' [dim()]. An Arrow reader gives [dim()] too, which reports unknown rows and
+#' the columns of its schema. For an Arrow dataset or query, [dim()] may run a
+#' scan or the query to count the rows, so only the columns are counted, from
+#' [names()], which reads the dataset's schema or the query's selected columns.
+#' Unknown rows are `null` in `dim` and `?` in the summary, as in
+#' `FileSystemDataset [? × 3]`. A Polars series gives `length` from [length()].
+#' A Polars lazy frame and a nanoarrow stream are described by their class
+#' alone: resolving the schema of a lazy frame may infer it from the rows of a
+#' file or wait on remote storage. The listing and the view opened from the same
+#' object may therefore differ without the object changing: a lazy frame lists
+#' no columns but opens with its columns, and a table whose rows the listing
+#' knows still opens as a sequential grid with `nrow: null`. A Polars series is
+#' a value with a length in the listing and opens as a table of one column. If a
+#' method fails or returns something other than counts, the size is omitted. The
+#' R extension fields `class` and `type` have the same meaning as in
+#' `object/children`. The R extension field `length` is the stored length of an
+#' atomic vector, list, expression, or pairlist, and `dim` is the stored `dim`
+#' attribute of an array, or the rows and columns of a data frame or of a table
+#' of another package as described above. Both are omitted when they cannot be
+#' read cheaply, for example a `dim` that is not a plain integer vector of at
+#' most 32 values. Except for those tables, neither calls [length()], [dim()],
+#' or [nrow()], so for any other class they describe the stored object, not the
+#' logical size that the class may report. `summary` is at most 1,000 code
+#' points and, apart from those tables, is built without calling any S3 or S4
+#' method defined for the value, because the root is listed without the user
+#' choosing individual objects: it never reads elements, calls [format()], or
+#' calls a generic such as [length()], [dim()], [names()], or `[`. It is the
+#' class (or type) name followed by the stored size: `data.frame [32 × 11]`
+#' (rows and columns), `matrix double [3 × 4]`, `double (100)`, `factor (150)`,
+#' `list (5)`, `function`, `environment` (no binding count), and the class name
+#' of an S4 object. A length is the stored length of the object, not the result
+#' of a user-defined [length()] method. The summary after a value is opened with
+#' `object/children` is unchanged.
 #'
 #' A binding, at the root or in an environment below it, is read without
 #' evaluating it. Promises that have not been forced, active bindings, and

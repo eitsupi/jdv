@@ -86,71 +86,114 @@ jdv_source.default <- function(x, ...) {
   structure(list(kind = "tree", data = x), class = "jdv_tree_source")
 }
 
-# Cheap shapes of tabular objects, shared by the views and the resource tree.
+# Sizes of tabular objects for listings such as the resource tree.
 #
-# jdv_source() decides how an object opens once the user chose it, and the
-# grid it opens may then read the whole object. A listing such as the resource
-# tree describes every object without the user choosing any, so it must not
-# run a query or read data. .jdv_source_shape() is that description: it reads
-# stored attributes of base R objects without dispatching, and for the
-# classes of other packages that jdv opens as grids it calls those packages'
-# public dim(), names() or length() methods, only when the package is already
-# loaded. Those methods read metadata or resolve a schema, which for a lazy
-# Polars frame over files may read file metadata. They are dispatched as
-# usual, so the first-class check below keeps out subclasses defined
-# elsewhere but cannot prove where a method comes from.
+# An object reaches the user in two ways, at two different costs.
+#
+# - Opening: jdv_source() decides how an object opens once the user chose
+#   it, and the view it opens may compute whatever it needs. A sequential
+#   grid of an Arrow or Polars object, for example, starts the stream and
+#   takes its columns from the schema of that stream, which can run a query.
+# - Listing: the resource tree describes every binding without the user
+#   choosing any, after every top-level command while a host is subscribed
+#   to changes. A listing may therefore only read what an object already
+#   stores. A size that would have to be computed is left out, even when
+#   computing it is usually fast or the package caches it afterwards,
+#   because the first computation would fall on a command that never asked
+#   for it.
+#
+# The two share the set of classes, which a test keeps equal to the
+# jdv_source() methods, and how they are classified (a table, a value), but
+# not how their size is obtained: the listing reads stored metadata and the
+# view reads the stream it opened. A listing can therefore show no columns
+# where the opened view shows some, and a known row count where a sequential
+# grid reports `nrow: null`; neither means the object changed.
+#
+# .jdv_source_listing_shape() gives that listing description. For base R
+# objects it reads stored attributes without dispatching on the class. For
+# the classes of other packages it calls their public dim(), names() or
+# length() methods, only when the package is already loaded and only where
+# the method returns metadata that the object stored when it was created.
+# Those calls are dispatched as usual, so the first-class check in
+# .jdv_source_foreign() keeps out subclasses defined elsewhere, but it does
+# not prove where a method comes from: an object that imitates one of these
+# classes, or a replaced method, can run other code.
 
 # The tabular classes of other packages that jdv_source() opens as grids.
 # `classes` are the classes with a jdv_source() method and `also` are the
-# package's own subclasses of them. `shape` returns rows and columns, where
-# the rows may be NA when they are unknown without running the object, and
-# `length` returns the length of a column-like object. Both use only the
-# package's public dim(), names() and length() methods. An entry with
-# neither is described by class alone.
+# package's own subclasses of them. `stored_dim` returns rows and columns,
+# where the rows may be NA when the object does not store them, and
+# `stored_length` returns the length of a column-like object. Each comment
+# says why the value is stored rather than computed. An entry with neither
+# is described by class alone.
 .jdv_source_foreign_tables <- list(
   list(
     package = "arrow",
     classes = c("Table", "RecordBatch"),
     kind = "table",
-    shape = function(x) dim(x)
+    # A Table or RecordBatch is materialized: dim() returns the row and
+    # column counts held by the C++ object.
+    stored_dim = function(x) dim(x)
   ),
   list(
     package = "arrow",
-    # A reader reports NA rows and its schema's columns without reading.
     classes = "RecordBatchReader",
     also = "RecordBatchStreamReader",
     kind = "table",
-    shape = function(x) dim(x)
+    # A reader holds its schema from when it was created, and dim() returns
+    # NA rows and the length of that schema without reading a batch.
+    stored_dim = function(x) dim(x)
   ),
   list(
     package = "arrow",
     classes = c("Dataset", "arrow_dplyr_query"),
     also = c("FileSystemDataset", "InMemoryDataset", "UnionDataset"),
     kind = "table",
+    # Arrow fixes the schema when the object is made: open_dataset() discovers
+    # or infers it (for CSV from the first block of the files), and each dplyr
+    # verb records its result columns in `selected_columns`. names() returns
+    # names(x$schema) for a dataset and names(x$selected_columns) for a query,
+    # so the column count is stored; the cost of finding it was paid by the
+    # command that made the object.
+    #
     # TODO: Use dim() once it no longer runs a scan or a query to count the
     # rows of a dataset or a query (https://github.com/apache/arrow/issues/55969).
-    # Until then the columns are counted from names(), which reads the schema,
-    # and the rows are unknown.
-    shape = function(x) c(NA, length(names(x)))
+    # Until then the rows are unknown.
+    stored_dim = function(x) c(NA, length(names(x)))
   ),
   list(
     package = "nanoarrow",
     classes = "nanoarrow_array_stream",
+    # Reading the schema of a stream may wait on its producer.
     kind = "table"
   ),
   list(
     package = "polars",
-    classes = c("polars_data_frame", "polars_lazy_frame"),
+    classes = "polars_data_frame",
     kind = "table",
-    # A lazy frame reports NA rows. It resolves its schema, which does not run
-    # the query but may read the metadata of the files it scans.
-    shape = function(x) dim(x)
+    # A DataFrame is materialized: dim() returns its stored height and width.
+    stored_dim = function(x) dim(x)
+  ),
+  list(
+    package = "polars",
+    # Unlike Arrow, Polars does not fix the schema of a LazyFrame when it is
+    # made: scan_csv() and the like return at once, and the schema is
+    # resolved the first time collect_schema() is called, which dim() does.
+    # That can infer the schema of a CSV file from its rows or wait on remote
+    # storage (0.7 seconds for a two-million-row CSV in a local test). Polars
+    # caches the result, but the first call would fall on the listing after
+    # the command that made the frame, whether or not the user ever opens it.
+    # So a lazy frame is described by class alone, without even its columns;
+    # its columns appear once it is opened.
+    classes = "polars_lazy_frame",
+    kind = "table"
   ),
   list(
     package = "polars",
     classes = "polars_series",
     kind = "value",
-    length = function(x) length(x)
+    # A Series is materialized: length() returns its stored length.
+    stored_length = function(x) length(x)
   )
 )
 
@@ -162,7 +205,7 @@ jdv_source.default <- function(x, ...) {
 # loaded for this.
 .jdv_source_foreign <- function(info) {
   for (entry in .jdv_source_foreign_tables) {
-    calls <- !is.null(entry$shape) || !is.null(entry$length)
+    calls <- !is.null(entry$stored_dim) || !is.null(entry$stored_length)
     matched <- if (calls) {
       length(info$class) && info$class[[1L]] %in% c(entry$classes, entry$also)
     } else {
@@ -224,11 +267,12 @@ jdv_source.default <- function(x, ...) {
   NULL
 }
 
-# The cheap description of `x`: NULL for an object that is not tabular, or a
-# list with `kind` ("table" or "value"), `dim` (rows and columns, or NULL when
-# unknown), `length` (or NULL), and `foreign` (TRUE for an object of another
-# package, whose internals are not useful to list).
-.jdv_source_shape <- function(x, info = .jdv_tree_info(x)) {
+# The listing description of `x`, from stored metadata only: NULL for an
+# object that is not tabular, or a list with `kind` ("table" or "value"),
+# `dim` (rows and columns, the rows possibly NA, or NULL when not stored),
+# `length` (or NULL), and `foreign` (TRUE for an object of another package,
+# whose internals are not useful to list).
+.jdv_source_listing_shape <- function(x, info = .jdv_tree_info(x)) {
   if (!identical(info$type, "s4")) {
     if ("data.frame" %in% info$class && identical(info$type, "list")) {
       return(list(
@@ -251,15 +295,15 @@ jdv_source.default <- function(x, ...) {
   if (is.null(entry)) {
     return(NULL)
   }
-  dims <- if (!is.null(entry$shape)) {
+  dims <- if (!is.null(entry$stored_dim)) {
     tryCatch(
-      .jdv_source_counts(entry$shape(x), 2L, unknown_first = TRUE),
+      .jdv_source_counts(entry$stored_dim(x), 2L, unknown_first = TRUE),
       error = function(error) NULL
     )
   }
-  size <- if (!is.null(entry$length)) {
+  size <- if (!is.null(entry$stored_length)) {
     tryCatch(
-      .jdv_source_counts(entry$length(x), 1L),
+      .jdv_source_counts(entry$stored_length(x), 1L),
       error = function(error) NULL
     )
   }

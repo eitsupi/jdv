@@ -144,7 +144,11 @@
 # length(), dim(), names(), levels(), `[` and format() are (?InternalMethods).
 # A length is therefore the stored length of the object, which a user-defined
 # length() method may disagree with.
-.jdv_resource_summary <- function(x, info, shape = .jdv_source_shape(x, info)) {
+.jdv_resource_summary <- function(
+  x,
+  info,
+  shape = .jdv_source_listing_shape(x, info)
+) {
   label <- .jdv_tree_class_text(info)
   type <- info$type
   stored_length <- function() {
@@ -304,7 +308,7 @@
       described <- tryCatch(
         {
           info <- .jdv_tree_info(read$value)
-          shape <- .jdv_source_shape(read$value, info)
+          shape <- .jdv_source_listing_shape(read$value, info)
           cycle <- .jdv_resource_seen(read$value, seen)
           out <- list(
             kind = shape$kind %||% .jdv_resource_kind(info),
