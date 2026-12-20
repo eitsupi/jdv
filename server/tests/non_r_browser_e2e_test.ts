@@ -430,7 +430,29 @@ Deno.test({
           [true, "Source", null],
         );
 
-        // An invalid descriptor shows an error instead of content.
+        // The type picked before generation 3 dropped it is not restored when
+        // generation 4 offers it again.
+        await clickButton(
+          page,
+          "Refresh",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-content")?.textContent ===
+            "v4";
+        });
+        const reoffered = await evaluate(page, objectState);
+        assertEquals(
+          [reoffered.choices, reoffered.choice, reoffered.controlsDisplay],
+          [["Source", "Text"], "jdv.source", "flex"],
+        );
+
+        // An invalid descriptor shows an error instead of content, and the
+        // controls of the previous view are not left above it.
         await clickButton(
           page,
           "Open object",
@@ -445,7 +467,6 @@ Deno.test({
             "Invalid object";
         });
         const invalid = await evaluate(page, objectState);
-        // The controls of the previous view are not left above the error.
         assertEquals(
           [
             invalid.error,
@@ -460,29 +481,10 @@ Deno.test({
             "none",
           ],
         );
-
-        // A displayable view shows its controls again. The type picked before
-        // generation 3 dropped it is not restored when generation 4 offers it.
+        // A displayable view shows its controls again.
         await clickButton(
           page,
           "Open object",
-          "#tables article",
-          0,
-          "Fixture function",
-        );
-        await waitFor(page, () => {
-          const document =
-            (globalThis as unknown as { document: BrowserDocument }).document;
-          return document.querySelector("#object-content")?.textContent ===
-            "v3";
-        });
-        assertEquals(
-          (await evaluate(page, objectState)).controlsDisplay,
-          "flex",
-        );
-        await clickButton(
-          page,
-          "Refresh",
           "#tables article",
           0,
           "Fixture function",
@@ -493,23 +495,9 @@ Deno.test({
           return document.querySelector("#object-content")?.textContent ===
             "v4";
         });
-        assertEquals((await evaluate(page, objectState)).choice, "jdv.source");
-        await clickButton(
-          page,
-          "Open object",
-          "#tables article",
-          0,
-          "Invalid object",
-        );
-        await waitFor(page, () => {
-          const document =
-            (globalThis as unknown as { document: BrowserDocument }).document;
-          return document.querySelector("#object-title")?.textContent ===
-            "Invalid object";
-        });
         assertEquals(
           (await evaluate(page, objectState)).controlsDisplay,
-          "none",
+          "flex",
         );
         // Both can be closed from the list, which removes them.
         await clickButton(
@@ -524,7 +512,9 @@ Deno.test({
             (globalThis as unknown as { document: BrowserDocument }).document;
           return document.querySelectorAll("#tables article").length === 1;
         });
-        assertEquals((await evaluate(page, objectState)).viewerHidden, true);
+        // Closing another view keeps the selected one.
+        const kept = await evaluate(page, objectState);
+        assertEquals([kept.viewerHidden, kept.content], [false, "v4"]);
         await clickButton(
           page,
           "Close view",
@@ -537,6 +527,7 @@ Deno.test({
             (globalThis as unknown as { document: BrowserDocument }).document;
           return document.querySelectorAll("#tables article").length === 0;
         });
+        assertEquals((await evaluate(page, objectState)).viewerHidden, true);
         assertEquals(
           harness.producer.objectRequests.map((request) =>
             `${request.view} ${request.method} ${request.params.generation}`

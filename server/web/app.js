@@ -1084,6 +1084,7 @@ function renderObject(state) {
   delete objectContent.dataset.type;
   const view = objectViewState(descriptor);
   if (view.status !== "displayable") {
+    state.userType = null;
     objectControls.hidden = true;
     objectContent.hidden = true;
     objectError.hidden = false;
