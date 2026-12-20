@@ -609,6 +609,8 @@ Deno.test({
       await bodyDeadline("Resource explorer nesting E2E body", async () => {
         const setup = [
           "same_name <- head(mtcars, 3)",
+          "examples <- list(increment = function(x) x + 1, " +
+          "builtin_sum = sum, addition = quote(x + 1))",
           "box <- list(tbl = head(mtcars, 2), " +
           "deep = list(l2 = list(l3 = list(l4 = 1:3))))",
           "holder <- list(inner = list(a = 1, b = 2))",
@@ -629,7 +631,10 @@ Deno.test({
         });
         collectPageErrors(page, pageErrors);
         await page.goto(server.url, { waitUntil: "load" });
-        await rEval(arf, "jdv_connect()");
+        await rEval(
+          arf,
+          'jdv_connect(Sys.getenv("JDV_ADDRESS"), host = list(view_kinds = c("grid", "tree", "object")))',
+        );
         await waitForLabels(
           page,
           (value) => value.includes("box") && value.includes("many"),
@@ -646,6 +651,41 @@ Deno.test({
         );
         const lazy = await rowText(page, "polars_lazy");
         assert(lazy?.includes("polars_lazy_frame") && !lazy.includes("["));
+
+        // Open each value directly from the workspace, without jdv_view().
+        await clickWhenIdle(page, "Expand examples", "#resources");
+        await waitForLabels(
+          page,
+          (names) => names.includes("addition"),
+          "the children of examples",
+        );
+        for (
+          const [name, fragment] of [
+            ["increment", "function"],
+            ["builtin_sum", '.Primitive("sum")'],
+            ["addition", "x + 1"],
+          ]
+        ) {
+          await clickWhenIdle(
+            page,
+            "Open",
+            "#resources .resource-row",
+            0,
+            name,
+          );
+          await waitForText(
+            page,
+            "#object-viewer:not([hidden]) #object-title",
+            (title) => title === `examples$${name}`,
+            `the title of ${name}`,
+          );
+          await waitForText(
+            page,
+            "#object-content",
+            (text) => text.includes(fragment),
+            `the representation of ${name}`,
+          );
+        }
 
         // Nested values expand level by level, and a child opens with a title
         // that shows its path.
