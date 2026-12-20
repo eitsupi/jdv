@@ -281,6 +281,38 @@ local({
     expect_identical(counts$print, 1L)
   })
 
+  test_that("print runs the method of the value that was passed", {
+    object_session()
+    local_methods(list(
+      print.jdvdisp_outer = function(x, ...) cat("outer\n"),
+      print.jdvdisp_inner = function(x, ...) cat("inner\n"),
+      jdv_source.jdvdisp_outer = function(x, ...) {
+        structure(
+          list(
+            kind = "tree",
+            data = structure(list(), class = "jdvdisp_inner")
+          ),
+          class = "jdv_tree_source"
+        )
+      }
+    ))
+    value <- structure(list(), class = "jdvdisp_outer")
+    params <- open_of(value, display = "print")
+    expect_identical(params$representations[[1L]]$data, "outer\n")
+    parent <- jdv_register(list(value))
+    jdv_notifications()
+    child <- rpc(
+      "object/open",
+      list(
+        view = parent$id,
+        generation = parent$generation,
+        path = list(list(type = "index", index = 1)),
+        display = "print"
+      )
+    )
+    expect_identical(child$result$representations[[1L]]$data, "outer\n")
+  })
+
   test_that("print on older R runs once for a direct call", {
     skip_if_not_installed("withr")
     object_session()

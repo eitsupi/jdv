@@ -1176,12 +1176,18 @@
   }
   session <- .jdv_state$session_counter
   source <- .jdv_display_source(x, display)
+  original <- x
   if (!is.null(source)) {
     x <- source$data
   }
   view <- .jdv_display_view(source, display)
   if (view %in% c("object", "print")) {
-    representations <- .jdv_display_representations(x, source, view)
+    # "print" runs the method of the selected value itself.
+    representations <- .jdv_display_representations(
+      if (identical(view, "print")) original else x,
+      source,
+      view
+    )
     # A printing method can close views or end the session.
     .jdv_display_check_session(session)
     if (!.jdv_tree_entry_is_current(parent)) {

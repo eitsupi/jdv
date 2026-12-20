@@ -1068,16 +1068,23 @@ jdv_register <- function(
   if (is.null(source)) {
     source <- .jdv_display_source(x, display)
   }
+  # "print" runs the method of the value the caller passed, not of the value
+  # a source adapter returned.
+  original <- x
   if (!is.null(source)) {
     x <- source$data
   }
   view <- .jdv_display_view(source, display)
   object <- view %in% c("object", "print")
   if (object && !is.null(tracking)) {
-    .jdv_display_untrackable(x, source, display, "'binding'")
+    .jdv_display_untrackable(original, source, display, "'binding'")
   }
   registered <- if (object) {
-    representations <- .jdv_display_representations(x, source, view)
+    representations <- .jdv_display_representations(
+      if (identical(view, "print")) original else x,
+      source,
+      view
+    )
     .jdv_display_check_session(session)
     .jdv_tree_register(
       x,

@@ -1004,8 +1004,9 @@ jdv_view <- function(
       if (object && track_given && track) {
         .jdv_display_untrackable(x, source, display, "'track = TRUE'")
       }
+      # The source is passed with the original value, which "print" prints.
       .jdv_register_internal(
-        x,
+        original,
         title,
         mode,
         collation,
