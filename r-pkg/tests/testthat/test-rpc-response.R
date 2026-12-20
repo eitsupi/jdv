@@ -115,6 +115,25 @@ test_that("session ids are not reused after jdv is loaded again", {
   expect_match(jdv_connection()$session, "^[A-Za-z0-9._:-]{1,128}$")
 })
 
+test_that("session id prefixes differ for loads at the same time", {
+  time <- Sys.time()
+  first <- .jdv_session_prefix(time)
+  second <- .jdv_session_prefix(time)
+  expect_false(identical(first, second))
+  expect_match(first, "^r-[0-9]+-[0-9]+-[A-Za-z0-9]+$")
+})
+
+test_that("session id prefixes do not use or change the random state", {
+  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+    seed <- get(".Random.seed", envir = globalenv())
+    on.exit(assign(".Random.seed", seed, envir = globalenv()), add = TRUE)
+  }
+  set.seed(1)
+  before <- get(".Random.seed", envir = globalenv())
+  .jdv_session_prefix()
+  expect_identical(get(".Random.seed", envir = globalenv()), before)
+})
+
 test_that("rejected stream/next requests do not advance the stream", {
   skip_if_not_installed("nanoarrow")
   skip_if_not_installed("jsonlite")

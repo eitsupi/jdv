@@ -451,9 +451,20 @@
 
 # Session ids are the prefix of this load of jdv and a counter. The prefix
 # changes each time the namespace is loaded, so that an id is not reused after
-# jdv is unloaded and loaded again in the same R process.
-.jdv_session_prefix <- function() {
-  paste0("r-", Sys.getpid(), "-", sprintf("%.0f", as.numeric(Sys.time()) * 1e6))
+# jdv is unloaded and loaded again in the same R process. The load time alone
+# can repeat when the clock is coarse or moves backward, so the prefix also
+# carries the random part of a tempfile() name, which R draws without using or
+# changing its random number state.
+.jdv_session_prefix <- function(time = Sys.time()) {
+  nonce <- gsub("[^A-Za-z0-9]", "", basename(tempfile("")))
+  paste0(
+    "r-",
+    Sys.getpid(),
+    "-",
+    sprintf("%.0f", as.numeric(time) * 1e6),
+    "-",
+    nonce
+  )
 }
 
 # The resource tree is enabled or disabled for the session when its hello is
