@@ -382,7 +382,13 @@ export async function clickButton(
         if (rect.width <= 0 || rect.height <= 0) return null;
         const x = rect.left + rect.width / 2;
         const y = rect.top + rect.height / 2;
-        return x >= 0 && x < innerWidth && y >= 0 && y < innerHeight
+        if (!(x >= 0 && x < innerWidth && y >= 0 && y < innerHeight)) {
+          return null;
+        }
+        // A click lands on whatever is on top at that point, such as a pinned
+        // header: wait until the button itself is there.
+        const top = document.elementFromPoint(x, y);
+        return top && (top === target || target.contains(top))
           ? { x, y }
           : null;
       },

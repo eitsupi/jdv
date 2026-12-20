@@ -19,6 +19,7 @@ import {
 import { createArrowPageCache } from "/assets/arrow_page_cache.js";
 import {
   beginOpen,
+  beginStaleRecovery,
   canExpand,
   canOpen,
   childPath,
@@ -35,14 +36,15 @@ import {
   hasMore,
   hiddenCount,
   isCurrent as isResourceFetchCurrent,
+  isStale,
   markChanged,
   nodeFor,
-  nodeIdOf,
   nodeKey,
   normalizeKind,
+  openParams,
   refreshAll,
   refreshDue,
-  RESOURCE_PAGE_SIZE,
+  restartExplorer,
   rowLabel,
   rowSummaryText,
   startLoad,
@@ -2643,7 +2645,10 @@ function ensureExplorer(session) {
   element.className = "resource-explorer";
   element.dataset.session = session;
   const entry = {
-    explorer: createExplorer(),
+    // Checked listings are used whenever the session offers them.
+    explorer: createExplorer({
+      checked: info.capabilities?.resource_tokens === true,
+    }),
     element,
     status: null,
     statusElement: null,
@@ -2742,18 +2747,23 @@ function loadResources(session, node, offset, options = {}) {
   const { explorer } = entry;
   const token = startLoad(explorer, node, offset, options);
   if (!token) return;
+  if (token.stale) {
+    // A checked listing has no token for this node: read it again instead.
+    recoverStale(session);
+    return;
+  }
   cancelResourceRequests([token.cancelId]);
   const promise = transport.request(
     session,
     "resources/children",
-    { node: nodeIdOf(node), offset, limit: RESOURCE_PAGE_SIZE },
+    token.params,
     60_000,
   );
   node.requestId = promise.id ?? null;
   renderExplorer(session);
   promise.then((response) => {
     if (!isResourceFetchCurrent(explorer, node, token)) return;
-    const { cancelIds, continueAt } = finishLoad(
+    const { cancelIds, continueAt, follow } = finishLoad(
       explorer,
       node,
       token,
@@ -2761,18 +2771,30 @@ function loadResources(session, node, offset, options = {}) {
     );
     cancelResourceRequests(cancelIds);
     // A refresh reads a node's pages again until it has covered what was
-    // loaded before; the listing on screen is replaced only at the end.
+    // loaded before; the listing on screen is replaced only at the end. Then
+    // the expanded children are read again with the fresh listing's tokens,
+    // before a pending change notice may start another refresh.
     if (continueAt !== null) loadResources(session, node, continueAt);
     else {
+      for (const child of follow) {
+        loadResources(session, child, 0, { refresh: true, follow: true });
+      }
       renderExplorer(session);
       refreshWhenDue(session);
     }
   }).catch((error) => {
     if (error?.name === "AbortError") return;
-    const message = error?.code
+    if (!isResourceFetchCurrent(explorer, node, token)) return;
+    if (isStale(error) && beginStaleRecovery(explorer)) {
+      refreshResources(session);
+      return;
+    }
+    const message = isStale(error)
+      ? "The listing changed or expired while it was read again."
+      : error?.code
       ? error.code + ": " + error.message
       : error?.message ?? String(error);
-    if (failLoad(explorer, node, token, message)) {
+    if (failLoad(explorer, node, token, message, { stale: isStale(error) })) {
       renderExplorer(session);
       // A change notice that arrived during this refresh is still pending;
       // start it now. Starting a refresh clears the flag, so a failure with
@@ -2782,17 +2804,39 @@ function loadResources(session, node, offset, options = {}) {
   });
 }
 
+// Reads the listing again from the root after a stale answer, unless the
+// refresh started for an earlier one is still in flight. Returns whether a
+// refresh started.
+function recoverStale(session) {
+  const entry = explorers.get(session);
+  if (!entry || !beginStaleRecovery(entry.explorer)) return false;
+  refreshResources(session);
+  return true;
+}
+
 function toggleResourceNode(session, parent, child) {
   const entry = explorers.get(session);
   if (!entry) return;
   const node = nodeFor(entry.explorer, childPath(parent, child.id), child);
   if (node.expanded) {
-    cancelResourceRequests([collapse(node)]);
+    cancelResourceRequests([collapse(node, entry.explorer)]);
     renderExplorer(session);
     refreshWhenDue(session);
   } else if (expand(entry.explorer, node)) {
     loadResources(session, node, 0);
   } else renderExplorer(session);
+}
+
+// Forgets the whole listing and reads its first page again (see
+// `restartExplorer`).
+function restartResources(session) {
+  const entry = explorers.get(session);
+  if (!entry) return;
+  const { targets, cancelIds } = restartExplorer(entry.explorer);
+  cancelResourceRequests(cancelIds);
+  entry.status = null;
+  for (const node of targets) loadResources(session, node, 0);
+  renderExplorer(session);
 }
 
 function refreshResources(session) {
@@ -2806,19 +2850,26 @@ function refreshResources(session) {
   renderExplorer(session);
 }
 
-async function openResource(session, child) {
+async function openResource(session, parent, child) {
   const entry = explorers.get(session);
   if (!entry || !beginOpen(entry.explorer, child.id)) return;
   const { explorer } = entry;
   entry.status = { state: "waiting", text: "Opening the resource…" };
   renderExplorer(session);
   try {
+    const params = openParams(explorer, parent, child);
+    if (!params) {
+      throw Object.assign(new Error("The listing is out of date."), {
+        code: "unavailable",
+        details: { reason: "stale" },
+      });
+    }
     // The producer registers the view with a view/open notification before it
     // answers; the answer only identifies the view and never creates one.
     const response = await transport.request(
       session,
       "resources/open",
-      { node: child.id },
+      params,
       60_000,
     );
     if (explorer.closed) return;
@@ -2840,12 +2891,27 @@ async function openResource(session, child) {
     openView(session, descriptor);
   } catch (error) {
     if (explorer.closed || error?.name === "AbortError") return;
-    entry.status = {
-      state: "error",
-      text: error?.code
-        ? error.code + ": " + error.message
-        : error?.message ?? String(error),
-    };
+    if (isStale(error)) {
+      // An Open is never sent again on its own: the listing is read again
+      // and the user decides whether the item is still the one to open.
+      const refreshing = recoverStale(session);
+      entry.status = {
+        state: "stale",
+        text: refreshing
+          ? "The listing changed or expired and is read again. " +
+            "Open the item again."
+          : "The listing changed or expired. Refresh it and open the item " +
+            "again.",
+        restart: true,
+      };
+    } else {
+      entry.status = {
+        state: "error",
+        text: error?.code
+          ? error.code + ": " + error.message
+          : error?.message ?? String(error),
+      };
+    }
   } finally {
     endOpen(explorer, child.id);
     if (!explorer.closed) renderExplorer(session);
@@ -2898,6 +2964,20 @@ function buildExplorerFrame(session, entry) {
   entry.bodyElement = body;
 }
 
+const RESTART_HINT = "If an item stays stale after a refresh, restart the " +
+  "listing: every node is collapsed and only the first page is read again, " +
+  "so the item can be opened as soon as it appears.";
+
+function restartButton(session) {
+  const restart = document.createElement("button");
+  restart.type = "button";
+  restart.dataset.action = "restart-resources";
+  restart.textContent = "Restart listing";
+  restart.title = RESTART_HINT;
+  restart.addEventListener("click", () => restartResources(session));
+  return restart;
+}
+
 function renderExplorer(session) {
   const entry = explorers.get(session);
   if (!entry) return;
@@ -2909,6 +2989,7 @@ function renderExplorer(session) {
   if (entry.status) {
     status.dataset.state = entry.status.state;
     status.textContent = entry.status.text;
+    if (entry.status.restart) status.append(" ", restartButton(session));
     status.hidden = false;
   } else {
     status.hidden = true;
@@ -2986,7 +3067,10 @@ function renderResourceBody(session, explorer, node, ancestors) {
       open.dataset.focusKey = "open:" + child.id;
       open.textContent = "Open";
       open.disabled = explorer.opening.has(child.id);
-      open.addEventListener("click", () => openResource(session, child));
+      open.addEventListener(
+        "click",
+        () => openResource(session, node, child),
+      );
       row.append(open);
     }
     item.append(row);
@@ -3005,8 +3089,12 @@ function renderResourceBody(session, explorer, node, ancestors) {
   }
 
   const notes = [];
-  if (node.loading) notes.push(node.loaded ? "Refreshing…" : "Loading…");
-  if (node.error) notes.push(node.error);
+  if (node.loading || node.awaiting) {
+    notes.push(node.loaded ? "Refreshing…" : "Loading…");
+  }
+  // While the node waits for its parent, an old error and its Retry would use
+  // a token of the old listing.
+  if (node.error && !node.awaiting) notes.push(node.error);
   if (
     node.loaded && !node.loading && !node.error && children.length === 0 &&
     !hasMore(node)
@@ -3020,16 +3108,26 @@ function renderResourceBody(session, explorer, node, ancestors) {
     const item = document.createElement("li");
     item.className = "resource-note muted";
     item.textContent = note;
-    if (note === node.error) {
+    if (note === node.error && !node.awaiting) {
       item.dataset.state = "error";
       const retry = document.createElement("button");
       retry.type = "button";
-      retry.dataset.action = "retry-resources";
-      retry.textContent = "Retry";
-      retry.addEventListener(
-        "click",
-        () => loadResources(session, node, node.failedOffset),
-      );
+      // A stale page cannot be fetched again with its token. A refresh that
+      // met it again may keep meeting it when the producer expires early
+      // pages, so the listing is restarted from its first page instead.
+      if (node.errorStale) {
+        retry.dataset.action = "restart-resources";
+        retry.textContent = "Restart listing";
+        retry.title = RESTART_HINT;
+        retry.addEventListener("click", () => restartResources(session));
+      } else {
+        retry.dataset.action = "retry-resources";
+        retry.textContent = "Retry";
+        retry.addEventListener(
+          "click",
+          () => loadResources(session, node, node.failedOffset),
+        );
+      }
       item.append(" ", retry);
     }
     list.append(item);
@@ -3042,7 +3140,7 @@ function renderResourceBody(session, explorer, node, ancestors) {
     more.dataset.action = "load-more";
     more.dataset.focusKey = "more:" + listKey;
     more.textContent = "Load more";
-    more.disabled = node.loading;
+    more.disabled = node.loading || node.awaiting;
     more.addEventListener(
       "click",
       () => loadResources(session, node, node.nextOffset),

@@ -531,6 +531,330 @@ Deno.test({
   },
 });
 
+/**
+ * Waits until no listing of the explorer is loading or refreshing for a few
+ * polls in a row. A click lands where the button was found, so it must not
+ * race a refresh that still moves the rows.
+ */
+async function waitForIdle(page: Page): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  let quiet = 0;
+  while (quiet < 3) {
+    const busy = (await evaluate(page, () => {
+      const doc = (globalThis as unknown as { document: BrowserDocument })
+        .document;
+      return Array.from(doc.querySelectorAll("#resources .resource-note"))
+        .some((note) =>
+          note.textContent === "Loading…" || note.textContent === "Refreshing…"
+        );
+    })) as boolean;
+    quiet = busy ? 0 : quiet + 1;
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for the explorer to settle.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+async function clickWhenIdle(
+  page: Page,
+  label: string,
+  scope?: string,
+  scopeIndex?: number,
+  scopeText?: string,
+): Promise<void> {
+  await waitForIdle(page);
+  await clickButton(page, label, scope, scopeIndex, scopeText);
+}
+
+/** Whether the row of a label offers a button with that accessible name. */
+function rowHasButton(page: Page, name: string): Promise<boolean> {
+  return evaluate(
+    page,
+    (name: string) => {
+      const doc = (globalThis as unknown as {
+        document: {
+          querySelectorAll(selector: string): {
+            querySelector(selector: string): {
+              textContent: string | null;
+            } | null;
+            querySelectorAll(selector: string): unknown[];
+          }[];
+        };
+      }).document;
+      for (const row of doc.querySelectorAll("#resources .resource-row")) {
+        if (row.querySelector(".resource-label")?.textContent === name) {
+          return row.querySelectorAll("button").length > 0;
+        }
+      }
+      return false;
+    },
+    { args: [name] },
+  ) as Promise<boolean>;
+}
+
+Deno.test({
+  name:
+    "real R resource explorer expands nested values, pages, and recovers from stale listings",
+  ignore: !testLibrary,
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    let runtime: Runtime | undefined;
+    let owned: Awaited<ReturnType<typeof launch>> | undefined;
+    let page: Page | undefined;
+    let primaryError: unknown;
+    const pageErrors: string[] = [];
+    try {
+      await bodyDeadline("Resource explorer nesting E2E body", async () => {
+        const setup = [
+          "same_name <- head(mtcars, 3)",
+          "box <- list(tbl = head(mtcars, 2), " +
+          "deep = list(l2 = list(l3 = list(l4 = 1:3))))",
+          "holder <- list(inner = list(a = 1, b = 2))",
+          "many <- c(as.list(seq_len(240)), list(late = list(x = 1)))",
+          "env_box <- new.env()",
+          "env_box$self <- env_box",
+          'assign(".env_hidden", 1, envir = env_box)',
+          "env_box$visible <- 2",
+          "arrow_ds <- arrow::InMemoryDataset$create(" +
+          "arrow::arrow_table(x = 1:3))",
+          "polars_lazy <- polars::pl$DataFrame(x = 1:3)$lazy()",
+        ].join("; ");
+        runtime = await startRuntime(setup);
+        const { server, arf } = runtime;
+        owned = await launch();
+        page = await owned.browser.newPage("about:blank", {
+          waitUntil: "none",
+        });
+        collectPageErrors(page, pageErrors);
+        await page.goto(server.url, { waitUntil: "load" });
+        await rEval(arf, "jdv_connect()");
+        await waitForLabels(
+          page,
+          (value) => value.includes("box") && value.includes("many"),
+          "the global environment listing",
+        );
+        const status = "#resources .resource-status";
+        const views = () => count(page!, "#tables article");
+
+        // Tables of other packages show only what they hold: an unknown row
+        // count, and a lazy Polars frame by its class alone.
+        assert(
+          (await rowText(page, "arrow_ds"))?.includes("[? × 1]"),
+          "The Arrow dataset should show an unknown row count.",
+        );
+        const lazy = await rowText(page, "polars_lazy");
+        assert(lazy?.includes("polars_lazy_frame") && !lazy.includes("["));
+
+        // Nested values expand level by level, and a child opens with a title
+        // that shows its path.
+        await clickWhenIdle(page, "Expand box", "#resources");
+        await waitForLabels(
+          page,
+          (value) => value.includes("tbl") && value.includes("deep"),
+          "the children of box",
+        );
+        for (const name of ["deep", "l2", "l3"]) {
+          await clickWhenIdle(page, `Expand ${name}`, "#resources");
+        }
+        await waitForRow(
+          page,
+          "l4",
+          (text) => text?.includes("integer (3)") === true,
+          "the fourth level",
+        );
+        await clickWhenIdle(page, "Open", "#resources .resource-row", 0, "tbl");
+        await waitForText(
+          page,
+          "#table-title",
+          (value) => value === "box$tbl",
+          "the title of the nested view",
+        );
+        let opened = await views();
+
+        // A value replaced under the same name is not opened from the old
+        // listing: the Open is refused as stale and not sent again, and the
+        // listing is read again. A silent evaluation runs no task callback, so
+        // no change notice refreshes the listing before the click.
+        await rEval(arf, "same_name <- head(mtcars, 4)");
+        assert((await rowText(page, "same_name"))?.includes("[3 × 11]"));
+        await clickWhenIdle(
+          page,
+          "Open",
+          "#resources .resource-row",
+          0,
+          "same_name",
+        );
+        await waitForText(
+          page,
+          status,
+          (value) => value.includes("The listing changed"),
+          "the stale notice",
+        );
+        await waitForRow(
+          page,
+          "same_name",
+          (text) => text?.includes("[4 × 11]") === true,
+          "the listing read again",
+        );
+        assertEquals(await views(), opened);
+        await clickWhenIdle(
+          page,
+          "Open",
+          "#resources .resource-row",
+          0,
+          "same_name",
+        );
+        await waitForText(
+          page,
+          "#table-title",
+          (value) => value === "same_name",
+          "the view opened from the fresh listing",
+        );
+        assertEquals(await views(), ++opened);
+
+        // The same below the root, where the root listing does not change.
+        await rEval(arf, "box$tbl <- head(mtcars, 9)");
+        await clickWhenIdle(page, "Open", "#resources .resource-row", 0, "tbl");
+        await waitForRow(
+          page,
+          "tbl",
+          (text) => text?.includes("[9 × 11]") === true,
+          "the nested listing read again",
+        );
+        assertEquals(await views(), opened);
+        // The notice offers to restart the listing in case it stays stale.
+        assertEquals(
+          await count(page, `${status} [data-action="restart-resources"]`),
+          1,
+        );
+        // The expanded levels were read again with the fresh listing.
+        assert((await labels(page)).includes("l4"));
+
+        // Expanding a node whose listing changed reads the listing again and
+        // then the node.
+        await clickWhenIdle(page, "Expand holder", "#resources");
+        await waitForLabels(
+          page,
+          (value) => value.includes("inner"),
+          "the children of holder",
+        );
+        // The same evaluation adds a mark deep in another expanded branch
+        // without changing the root listing: it shows up only if the stale
+        // answer made the explorer read the listing again.
+        await rEval(
+          arf,
+          "holder$inner <- list(a = 1, b = 2, c = 3); " +
+            "box$deep$l2$l3$relisted <- 1",
+        );
+        await clickWhenIdle(page, "Expand inner", "#resources");
+        await waitForLabels(
+          page,
+          (value) =>
+            value.includes("c") && value.includes("b") &&
+            value.includes("relisted"),
+          "the changed node after the stale listing",
+        );
+
+        // A long list is paged; a node on the second page expands, and a node
+        // on the first page still opens afterwards.
+        await clickWhenIdle(page, "Expand many", "#resources");
+        await waitForLabels(
+          page,
+          (value) => value.includes("[[200]]"),
+          "the first page of many",
+        );
+        let current = await labels(page);
+        assert(!current.includes("[[201]]") && !current.includes("late"));
+        await clickWhenIdle(page, "Load more", "#resources");
+        current = await waitForLabels(
+          page,
+          (value) => value.includes("late"),
+          "the second page of many",
+        );
+        assertEquals(current.filter((label) => label === "[[200]]").length, 1);
+        assertEquals(await count(page, '[data-action="load-more"]'), 0);
+        await clickWhenIdle(page, "Expand late", "#resources");
+        await waitForLabels(
+          page,
+          (value) => value.includes("x"),
+          "the node on the second page",
+        );
+        await clickWhenIdle(
+          page,
+          "Open",
+          "#resources .resource-row",
+          0,
+          "[[7]]",
+        );
+        await waitForText(
+          page,
+          "#tree-title",
+          (value) => value === "many[[7]]",
+          "the view opened from the first page",
+        );
+
+        // A refresh keeps the expanded nodes, including those on later pages,
+        // and reads them again: a silent rename shows up only after it.
+        await rEval(arf, 'names(many$late) <- "after_refresh"');
+        await clickWhenIdle(page, "Refresh", "#resources .resource-header");
+        current = await waitForLabels(
+          page,
+          (value) =>
+            value.includes("after_refresh") && !value.includes("x") &&
+            value.includes("l4") && value.includes("c"),
+          "the expanded nodes after a refresh",
+        );
+
+        // Hidden names are filtered in an environment as well, and a value
+        // that refers to an enclosing environment is not expanded or opened.
+        await clickWhenIdle(page, "Expand env_box", "#resources");
+        current = await waitForLabels(
+          page,
+          (value) => value.includes("visible"),
+          "the environment children",
+        );
+        assert(!current.includes(".env_hidden"));
+        await click(page, '[data-action="toggle-hidden"]');
+        await waitForLabels(
+          page,
+          (value) => value.includes(".env_hidden"),
+          "the hidden binding of the environment",
+        );
+        await click(page, '[data-action="toggle-hidden"]');
+        assert((await rowText(page, "self"))?.includes("Unavailable: cycle"));
+        assert(!(await rowHasButton(page, "self")));
+
+        // A change notice refreshes the expanded branch with fresh tokens.
+        await rEvalVisible(arf, "box$extra <- 1");
+        await waitForLabels(
+          page,
+          (value) => value.includes("extra") && value.includes("l4"),
+          "the branch after a change notice",
+        );
+        await waitForIdle(page);
+        assert((await labels(page)).includes("l4"));
+        assertEquals(
+          await count(page, '#resources .resource-note[data-state="error"]'),
+          0,
+        );
+        assertEquals(pageErrors, []);
+      }, 240_000);
+    } catch (error) {
+      primaryError = error;
+      throw error;
+    } finally {
+      await finishIntegrationCleanup([
+        () => page?.close(),
+        () => owned?.close(),
+        () => runtime?.arf.close(),
+        () => runtime?.server.close(),
+      ], primaryError === undefined ? [] : [primaryError]);
+    }
+  },
+});
+
 Deno.test({
   name: "real R session with jdv.resources = FALSE has no explorer",
   ignore: !testLibrary,

@@ -195,14 +195,39 @@ view list; closing one leaves the explorer unchanged. A node with `unavailable`
 shows that token and cannot be expanded or opened. `kind` selects a short
 symbol, and an unrecognized token is shown as `unknown`.
 
-`Refresh` fetches the root and every visible expanded node again from offset 0
-and keeps expansion and open views. A node that had several pages loaded is read
-again page by page until it covers what was loaded before and every expanded
-child has been found again (or the listing ends); the old listing stays on
-screen until then. Nodes under a collapsed parent are fetched again when they
-are next expanded. The browser tags each fetch with a local counter, unrelated
-to a view generation; a response from before a refresh or a collapse is
-discarded. When the session closes, the explorer and its requests are discarded.
+`Refresh` fetches the root again from offset 0, then every visible expanded
+node, each one after its parent's fresh listing is complete, and keeps expansion
+and open views. A node that had several pages loaded is read again page by page
+until it covers what was loaded before and every expanded child has been found
+again (or the listing ends); the old listing stays on screen until then. An
+expanded node that is gone or can no longer be expanded is not fetched. Nodes
+under a collapsed parent are fetched again when they are next expanded. The
+browser tags each fetch with a local counter, unrelated to a view generation; a
+response from before a refresh or a collapse is discarded. When the session
+closes, the explorer and its requests are discarded.
+
+When the session also declared `capabilities.resource_tokens`, the explorer
+checks every `resources/children` and `resources/open` request. The root listing
+starts with `want_token: true`; a node's first page and an `Open` carry the
+token of the parent page that listed the node, and a next page carries the token
+of the page before it. This is why a refresh reads nodes top-down. A stale
+answer (`unavailable` with `details.reason` `stale`) starts one refresh from the
+root. A stale `Open` is not sent again: the explorer says that the listing
+changed and leaves the next `Open` to the user. A stale `resources/children`
+answer during the refresh that a stale answer started is shown on the node with
+a `Restart listing` button instead of being retried. A node expanded while its
+parent is read again waits for the parent's fresh listing, and an earlier error
+on it offers no retry meanwhile.
+
+A producer may keep only a bounded number of checked pages; the R producer keeps
+up to 64 pages, subject to a 16 MiB limit. A refresh reads every loaded page and
+every expanded node again, so with a large listing it can expire the early pages
+again, and an item on them then stays stale however often the listing is
+refreshed. The stale notice of an `Open`, and the error of a stale node,
+therefore offer `Restart listing`. It forgets the listing, collapses every node,
+and reads only the first page of the root again, so the item can be opened or
+expanded as soon as it appears. Open views, the subscription, and the
+`Show hidden` setting are kept.
 
 UI state (expansion, loaded pages, paging) is kept per path, the list of node
 ids from the root, so a node that the producer lists under two parents has
