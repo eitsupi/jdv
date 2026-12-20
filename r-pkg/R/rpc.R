@@ -20,10 +20,13 @@
   state$transport_hello <- FALSE
   state$transport_persistent <- FALSE
   state$transport_address <- NULL
+  state$transport_view_kinds <- NULL
   state$transport_close_reason <- NULL
   state$last_disconnect_reason <- NULL
   state$session_counter <- 0L
   state$session_id <- NULL
+  state$session_view_kinds <- NULL
+  state$session_declared_view_kinds <- NULL
   state$resources <- FALSE
   state$res_serial <- 0
   state$res_pages <- list()
@@ -281,14 +284,14 @@ jdv_abort <- function(code, message) {
 
 # Start an embedded session when nothing owns notifications yet. Returns TRUE
 # when this call started one.
-.jdv_session_ensure <- function() {
+.jdv_session_ensure <- function(view_kinds = NULL) {
   if (!identical(.jdv_session_owner(), "none")) {
     return(FALSE)
   }
   limits <- .jdv_notification_limits()
   .jdv_queue_reset(limits)
   .jdv_state$embedded <- TRUE
-  hello <- .jdv_hello(.jdv_embedded_hello_limits())
+  hello <- .jdv_hello(.jdv_embedded_hello_limits(), view_kinds)
   tryCatch(
     .jdv_notify(.jdv_json_encode(hello)),
     error = function(error) {

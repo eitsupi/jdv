@@ -2103,6 +2103,65 @@ local({
     expect_identical(lifecycle_messages(host), "hello")
   })
 
+  test_that("jdv_connect declares host view kinds for its session only", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    kinds <- list(view_kinds = c("grid", "tree", "object"))
+    jdv_connect(host$socket, host = kinds)
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(lifecycle_messages(host, 1L), "hello")
+    # The declaration cannot change while the session lasts.
+    expect_identical(
+      jdv_connect(host$socket, host = kinds)$address,
+      host$socket
+    )
+    expect_error(
+      jdv_connect(host$socket, host = list(view_kinds = c("grid", "tree"))),
+      class = "jdv_error_in_use"
+    )
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    jdv_disconnect()
+    expect_null(.jdv_session_view_kinds())
+  })
+
+  test_that("an implicit connection takes the discovery declaration", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    discovery_file <- tempfile("jdv-discovery-", fileext = ".json")
+    on.exit(unlink(discovery_file), add = TRUE)
+    writeLines(
+      sprintf(
+        '{"socketPath":"%s","host":{"view_kinds":["grid","tree","object"]}}',
+        host$socket
+      ),
+      discovery_file
+    )
+    old_options <- options(
+      jdv.address = NULL,
+      jdv.discovery_path = discovery_file
+    )
+    on.exit(options(old_options), add = TRUE)
+    old_env <- Sys.getenv("JDV_ADDRESS", unset = NA_character_)
+    Sys.unsetenv("JDV_ADDRESS")
+    on.exit(if (!is.na(old_env)) Sys.setenv(JDV_ADDRESS = old_env), add = TRUE)
+    id <- jdv_view(mtcars, title = "host-discovery")
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(lifecycle_messages(host, 2L), c("hello", "view/open"))
+    jdv_close(id)
+    expect_true(poll_until(function() !jdv_connection()$connected))
+    expect_null(.jdv_session_view_kinds())
+  })
+
+  test_that("an explicit address without a declaration accepts no new kind", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    jdv_connect(host$socket)
+    expect_null(.jdv_session_view_kinds())
+  })
+
   test_that("jdv_disconnect closes every view and is idempotent", {
     host <- lifecycle_host()
     on.exit(host$cleanup(), add = TRUE)
