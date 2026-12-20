@@ -124,10 +124,22 @@ test_that("session id prefixes differ for loads at the same time", {
 })
 
 test_that("session id prefixes do not use or change the random state", {
-  if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+  had_seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (had_seed) {
     seed <- get(".Random.seed", envir = globalenv())
-    on.exit(assign(".Random.seed", seed, envir = globalenv()), add = TRUE)
   }
+  on.exit(
+    {
+      if (had_seed) {
+        assign(".Random.seed", seed, envir = globalenv())
+      } else if (
+        exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+      ) {
+        rm(".Random.seed", envir = globalenv())
+      }
+    },
+    add = TRUE
+  )
   set.seed(1)
   before <- get(".Random.seed", envir = globalenv())
   .jdv_session_prefix()
