@@ -253,6 +253,19 @@ local({
     expect_identical(.jdv_object_builtin(quote(f(1:10)))[[1L]]$data, "f(1:10)")
   })
 
+  test_that("source file attributes that deparse prints are inspected", {
+    for (name in c("srcfile", "wholeSrcref")) {
+      x <- expression(x)
+      attr(x, name) <- 1:10
+      expect_identical(.jdv_object_scan(x), "altrep", label = name)
+    }
+    # A srcref attribute is never printed, so it is not inspected.
+    x <- expression(x)
+    attr(x, "srcref") <- 1:10
+    expect_identical(.jdv_object_scan(x), "ok")
+    expect_identical(deparse(x, backtick = TRUE), "expression(x)")
+  })
+
   test_that("every attribute is inspected, and a full stack stops the scan", {
     later <- structure(quote(f(x)), first = "a", second = 1:10)
     expect_identical(.jdv_object_scan(later), "altrep")

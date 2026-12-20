@@ -368,11 +368,12 @@ static int object_scan_push(object_scan_state *state, SEXP node, int depth)
 static SEXP object_scan_attribute(SEXP tag, SEXP value, void *data)
 {
     object_scan_state *state = (object_scan_state *)data;
-    /* deparse() never prints source references, which code parsed with kept
-     * source carries on every braced block. */
-    if (tag == Rf_install("srcref") || tag == Rf_install("srcfile") ||
-        tag == Rf_install("wholeSrcref"))
-        return NULL;
+    /* deparse() does not print a srcref attribute, which code parsed with
+     * kept source carries on every braced block as a list of one source
+     * reference per expression. Other attributes, such as srcfile and
+     * wholeSrcref, can be printed (on an expression vector) and are
+     * inspected. */
+    if (tag == Rf_install("srcref")) return NULL;
     if (TYPEOF(tag) == SYMSXP) state->bytes += LENGTH(PRINTNAME(tag)) + 4.0;
     if (!object_scan_push(state, value, state->depth + 1)) return R_NilValue;
     return NULL;
