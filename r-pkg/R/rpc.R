@@ -27,6 +27,7 @@
   state$session_counter <- 0L
   state$session_id <- NULL
   state$session_view_kinds <- NULL
+  state$session_displays <- NULL
   state$session_declared_view_kinds <- NULL
   state$resources <- FALSE
   state$res_serial <- 0
@@ -935,6 +936,9 @@ jdv_json_object <- function(x = list()) {
 #'   sources cannot be tracked. See the Details of [jdv_view()] for what is
 #'   detected. [jdv_binding()] finds such a binding from a variable name without
 #'   evaluating it.
+#' @param display How to show `x`, as for [jdv_view()]: `"auto"`, `"tree"`,
+#'   `"object"`, or `"print"`. A value that opens as an object view cannot
+#'   follow a variable, so `binding` must then be `NULL`.
 #' @details
 #' Sequential sources are exported as Arrow C streams and moved into the viewer
 #' without fetching a record batch. Arrow objects and Polars DataFrames and
@@ -994,13 +998,15 @@ jdv_register <- function(
   title = NULL,
   mode = c("auto", "snapshot", "paged"),
   collation = NULL,
-  binding = NULL
+  binding = NULL,
+  display = c("auto", "tree", "object", "print")
 ) {
   .jdv_assert_active()
   mode <- .jdv_match_arg(mode, c("auto", "snapshot", "paged"), "'mode'")
   if (!is.null(collation)) {
     collation <- .jdv_match_arg(collation, c("C", "locale"), "'collation'")
   }
+  display <- if (missing(display)) "auto" else .jdv_display_arg(display)
   tracking <- if (!is.null(binding)) .jdv_binding_verify(x, binding)
   registered <- .jdv_register_internal(
     x,
@@ -1009,7 +1015,8 @@ jdv_register <- function(
     collation,
     tracking = if (!is.null(tracking)) {
       .jdv_tracking_json(tracking$name, "active")
-    }
+    },
+    display = display
   )
   if (!is.null(tracking)) {
     entry <- get(registered$id, envir = .jdv_state$entries, inherits = FALSE)
@@ -1027,9 +1034,10 @@ jdv_register <- function(
 # Register without sending. `emit = FALSE` leaves the view/open message out of
 # the queue; the caller owns it (see object/open, where it follows the
 # response). `reason` is the view/open reason token. Returns the id,
-# generation, open JSON, and descriptor if any. `source` is jdv_source(x)
-# when the caller already called it, so that it is called once per open and
-# the view registered is the one the caller selected.
+# generation, open JSON, and descriptor if any. `display` selects the view
+# (see .jdv_display_view()). `source` is .jdv_display_source(x, display) when
+# the caller already called it, so that jdv_source() is called at most once
+# per open and the view registered is the one the caller selected.
 .jdv_register_internal <- function(
   x,
   title,
@@ -1039,7 +1047,8 @@ jdv_register <- function(
   reason = "register",
   tracking = NULL,
   title_slot = TRUE,
-  source = NULL
+  source = NULL,
+  display = "auto"
 ) {
   .jdv_assert_active()
   .jdv_assert_not_refreshing()
@@ -1052,32 +1061,43 @@ jdv_register <- function(
     c("C", "locale"),
     "'collation' or option 'jdv.collation'"
   )
+  # A title that cannot be used fails before anything runs.
+  if (!is.null(title)) {
+    title <- query_string(title, 4096L)
+  }
   started <- .jdv_session_ensure()
+  session <- .jdv_state$session_counter
   completed <- FALSE
   on.exit(if (started && !completed) .jdv_session_discard_empty(), add = TRUE)
   if (is.null(source)) {
-    source <- jdv_source(x)
+    source <- .jdv_display_source(x, display)
   }
-  x <- source$data
-  object <- .jdv_object_selected(source)
+  # "print" runs the method of the value the caller passed, not of the value
+  # a source adapter returned.
+  original <- x
+  if (!is.null(source)) {
+    x <- source$data
+  }
+  view <- .jdv_display_view(source, display)
+  object <- view %in% c("object", "print")
   if (object && !is.null(tracking)) {
-    jdv_abort(
-      "invalid_argument",
-      paste0(
-        "An object view cannot follow a variable; ",
-        "register the value without a binding."
-      )
-    )
+    .jdv_display_untrackable(original, source, display, "'binding'")
   }
   registered <- if (object) {
+    # The view shows, and its descriptor describes, one value: the value
+    # passed for "print", whose own method runs, and otherwise the selected
+    # value.
+    target <- if (identical(view, "print")) original else x
+    representations <- .jdv_display_representations(target, source, view)
+    .jdv_display_check_session(session)
     .jdv_tree_register(
-      x,
+      target,
       title = title,
       reason = reason,
       title_slot = title_slot,
-      representations = .jdv_object_generate(x)
+      representations = representations
     )
-  } else if (identical(source$kind, "tree")) {
+  } else if (identical(view, "tree") || identical(source$kind, "tree")) {
     .jdv_tree_register(
       x,
       title = title,
@@ -1679,14 +1699,14 @@ jdv_register <- function(
   if (method %in% c("object/children", "object/open")) {
     allowed <- c("view", "generation", "path", "offset", "limit")
     if (method == "object/open") {
-      allowed <- c(allowed, "mode", "collation")
+      allowed <- c(allowed, "mode", "collation", "display")
     } else {
       allowed <- c(allowed, "attributes")
     }
     .jdv_fields(params, allowed, c("view", "generation", "path"))
     if (
       method == "object/children" &&
-        any(names(params) %in% c("mode", "collation"))
+        any(names(params) %in% c("mode", "collation", "display"))
     ) {
       query_error(
         "invalid_request",
@@ -1725,6 +1745,7 @@ jdv_register <- function(
         query_error("invalid_request", "Invalid child view collation.")
       }
     }
+    child_display <- if (method == "object/open") .jdv_display_param(params)
     entry <- .jdv_rpc_entry(params$view, params$generation)
     on.exit(.jdv_release_entry(entry), add = TRUE)
     if (method == "object/children") {
@@ -1745,7 +1766,8 @@ jdv_register <- function(
       parent,
       mode = child_mode,
       collation = child_collation,
-      title = .jdv_child_title(entry, path, resolved)
+      title = .jdv_child_title(entry, path, resolved),
+      display = child_display
     )
     committed <- FALSE
     on.exit(

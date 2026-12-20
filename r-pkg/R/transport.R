@@ -522,8 +522,10 @@
     )
   }
   # Hosts that declared no object views keep receiving the hello they knew.
+  .jdv_state$session_displays <- .jdv_session_displays_now()
   if ("object" %in% .jdv_state$session_view_kinds) {
     params$view_kinds <- jdv_json_array(as.list(.jdv_state$session_view_kinds))
+    params$displays <- jdv_json_array(as.list(.jdv_state$session_displays))
   }
   params$limits <- limits
   list(method = "hello", params = params)
@@ -808,6 +810,12 @@ jdv_notifications <- function() {
 #'   default. A non-`NULL` value is kept as the view's refresh intent.
 #' @param track Whether to follow the variable passed as `x`; see Details. To
 #'   follow a variable on behalf of a caller, see [jdv_binding()].
+#' @param display How to show `x`: `"auto"` (the default) lets jdv choose,
+#'   `"tree"` opens a tree view, `"object"` opens an object view with
+#'   representations that call no method of `x`, and `"print"` opens an object
+#'   view with the output of [print()], or of [methods::show()] for an S4
+#'   object, which runs that method once. `"object"` and `"print"` need a viewer
+#'   that accepts object views. See Object views and displays in [jdv_spec].
 #' @return The view id, invisibly.
 #' @details
 #' In a grid view, every column is displayed, but only some columns can be
@@ -900,7 +908,8 @@ jdv_view <- function(
   title = NULL,
   mode = c("auto", "snapshot", "paged"),
   collation = NULL,
-  track = TRUE
+  track = TRUE,
+  display = c("auto", "tree", "object", "print")
 ) {
   .jdv_assert_active()
   expr <- substitute(x)
@@ -911,6 +920,7 @@ jdv_view <- function(
   if (!is.logical(track) || length(track) != 1L || is.na(track)) {
     jdv_abort("invalid_argument", "'track' must be TRUE or FALSE.")
   }
+  display <- if (missing(display)) "auto" else .jdv_display_arg(display)
   # Find the binding before x is evaluated, and without evaluating anything.
   untracked <- NULL
   version_warning <- FALSE
@@ -936,8 +946,10 @@ jdv_view <- function(
     collation <- .jdv_match_arg(collation, c("C", "locale"), "'collation'")
   }
   original <- x
-  source <- jdv_source(x)
-  x <- source$data
+  source <- .jdv_display_source(x, display)
+  if (!is.null(source)) {
+    x <- source$data
+  }
   .jdv_transport_housekeeping()
   .jdv_assert_active()
   .jdv_assert_not_embedded()
@@ -957,13 +969,33 @@ jdv_view <- function(
   was_connected <- !is.null(status) && isTRUE(status$connected)
   had_entries <- length(ls(.jdv_state$entries, all.names = TRUE)) > 0L
   .jdv_transport_connect()
+  epoch <- .jdv_state$transport_epoch
+  # A call that ends before its view is registered, by an error or by an
+  # interrupt, for example while a value is printed, closes a connection that
+  # it opened, so that no empty session is left behind. A connection that a
+  # printing method replaced is not this call's to close.
+  registered_ok <- FALSE
+  on.exit(
+    if (
+      !registered_ok &&
+        !isTRUE(.jdv_state$unloading) &&
+        !was_connected &&
+        !had_entries &&
+        identical(.jdv_state$transport_epoch, epoch)
+    ) {
+      try(.jdv_transport_close("register_failed"), silent = TRUE)
+      try(.jdv_transport_housekeeping(), silent = TRUE)
+    },
+    add = TRUE
+  )
   .jdv_assert_active()
   if (!isTRUE(.jdv_state$transport_hello)) {
     .jdv_notify(.jdv_json_encode(.jdv_hello()))
   }
   # An object view does not follow a variable, and saying that it is not
   # followed would be noise unless the caller asked for it.
-  object <- .jdv_object_selected(source)
+  view <- .jdv_display_view(source, display)
+  object <- view %in% c("object", "print")
   if (object) {
     found <- NULL
     untracked <- NULL
@@ -977,36 +1009,22 @@ jdv_view <- function(
       prepared <- NULL
     }
   }
-  registered <- tryCatch(
-    {
-      if (object && track_given && track) {
-        jdv_abort(
-          "invalid_argument",
-          paste0(
-            "'track = TRUE' cannot be used for a value that opens as an ",
-            "object view; omit 'track' or set it to FALSE."
-          )
-        )
-      }
-      .jdv_register_internal(
-        x,
-        title,
-        mode,
-        collation,
-        tracking = if (!is.null(prepared)) {
-          .jdv_tracking_json(prepared$name, "active")
-        },
-        source = source
-      )
+  if (object && track_given && track) {
+    .jdv_display_untrackable(x, source, display, "'track = TRUE'")
+  }
+  # The source is passed with the original value, which "print" prints.
+  registered <- .jdv_register_internal(
+    original,
+    title,
+    mode,
+    collation,
+    tracking = if (!is.null(prepared)) {
+      .jdv_tracking_json(prepared$name, "active")
     },
-    error = function(error) {
-      if (!isTRUE(.jdv_state$unloading) && !was_connected && !had_entries) {
-        try(.jdv_transport_close("register_failed"), silent = TRUE)
-        .jdv_transport_housekeeping()
-      }
-      stop(error)
-    }
+    source = source,
+    display = display
   )
+  registered_ok <- TRUE
   .jdv_assert_active()
   messages <- .jdv_queue_take()
   registered_entry <- get(

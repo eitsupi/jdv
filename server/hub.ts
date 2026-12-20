@@ -364,6 +364,22 @@ export class Hub {
       this.#subscribeFromBrowser(client, browserId, session, value, params);
       return;
     }
+    if (
+      (method === "resources/open" || method === "object/open") &&
+      Object.hasOwn(params, "display")
+    ) {
+      const problem = displayProblem(session.hello, params.display);
+      if (problem) {
+        client.send({
+          type: "error",
+          id: browserId,
+          session: session.id,
+          code: problem.code,
+          message: problem.message,
+        });
+        return;
+      }
+    }
     if (method === "resources/children" || method === "resources/open") {
       if (
         !session.resources || (!session.resourceTokens &&
@@ -2261,6 +2277,27 @@ function isObject(value: unknown): value is JsonObject {
 function isCoalescibleMethod(method: string): boolean {
   return method === "grid/rows" || method === "object/children" ||
     method === "resources/children";
+}
+
+// A display that a browser names must be one the producer listed in
+// hello.params.displays; the names are producer-defined and passed through
+// unchanged.
+function displayProblem(
+  hello: JsonObject,
+  display: unknown,
+): { code: string; message: string } | null {
+  if (typeof display !== "string" || display.length === 0) {
+    return { code: "invalid_request", message: "Invalid display." };
+  }
+  const params = isObject(hello.params) ? hello.params : {};
+  const displays = Array.isArray(params.displays) ? params.displays : [];
+  if (!displays.includes(display)) {
+    return {
+      code: "unsupported",
+      message: "The producer session does not offer this display.",
+    };
+  }
+  return null;
 }
 
 function isObjectRequest(

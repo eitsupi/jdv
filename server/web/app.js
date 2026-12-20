@@ -376,6 +376,48 @@ function setStatus(message, state = "info") {
   status.dataset.state = state;
 }
 
+// Displays a user can pick besides the default Open, shown only when the
+// session's hello lists them. The default Open never sends a display, and a
+// picked display is sent once, for that click only.
+const EXTRA_DISPLAYS = [
+  {
+    display: "tree",
+    label: "Open as tree",
+    title: "Open the structure of the value as a tree.",
+  },
+  {
+    display: "print",
+    label: "Print (runs code)",
+    title: "Ask the producer to run the printing method of the value once " +
+      "and show its output. The method can run any code.",
+  },
+];
+
+function sessionDisplays(session) {
+  const displays = knownSessions.get(session)?.displays;
+  return Array.isArray(displays)
+    ? displays.filter((name) => typeof name === "string")
+    : [];
+}
+
+// Buttons for the extra displays the session offers; `open(display)` sends
+// the request.
+function displayButtons(session, action, open) {
+  const offered = sessionDisplays(session);
+  return EXTRA_DISPLAYS.filter((item) => offered.includes(item.display)).map(
+    (item) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.action = action;
+      button.dataset.display = item.display;
+      button.textContent = item.label;
+      button.title = item.title;
+      button.addEventListener("click", () => open(item.display));
+      return button;
+    },
+  );
+}
+
 function addSession(id, hello) {
   if (typeof id !== "string") return;
   knownSessions.set(id, hello?.params ?? {});
@@ -1286,6 +1328,15 @@ function renderTreePage(state) {
       open.textContent = "Open view";
       open.addEventListener("click", () => openChild(state, child.path));
       item.append(open);
+      if (state.kind === "tree") {
+        item.append(
+          ...displayButtons(
+            state.session,
+            "open-child-display",
+            (display) => openChild(state, child.path, display),
+          ),
+        );
+      }
     }
     treeChildList.append(item);
   }
@@ -1457,7 +1508,7 @@ function openArrowTree(parent, root, node) {
   loadArrowTreeChildren(selected, 0);
 }
 
-async function openChild(state, path) {
+async function openChild(state, path, display = null) {
   if (!isActiveView(state) || state.childOpening) return;
   state.childOpening = true;
   childOpenStatus.hidden = false;
@@ -1471,6 +1522,7 @@ async function openChild(state, path) {
       view: state.descriptor.view,
       generation: state.descriptor.generation,
       path,
+      ...(display === null ? {} : { display }),
     },
     60_000,
   );
@@ -3008,7 +3060,7 @@ function refreshResources(session) {
   renderExplorer(session);
 }
 
-async function openResource(session, parent, child) {
+async function openResource(session, parent, child, display = null) {
   const entry = explorers.get(session);
   if (!entry || !beginOpen(entry.explorer, child.id)) return;
   const { explorer } = entry;
@@ -3027,7 +3079,7 @@ async function openResource(session, parent, child) {
     const response = await transport.request(
       session,
       "resources/open",
-      params,
+      display === null ? params : { ...params, display },
       60_000,
     );
     if (explorer.closed) return;
@@ -3230,6 +3282,16 @@ function renderResourceBody(session, explorer, node, ancestors) {
         () => openResource(session, node, child),
       );
       row.append(open);
+      for (
+        const button of displayButtons(
+          session,
+          "open-resource-display",
+          (display) => openResource(session, node, child, display),
+        )
+      ) {
+        button.disabled = open.disabled;
+        row.append(button);
+      }
     }
     item.append(row);
     if (identified && !ancestors.includes(child.id)) {

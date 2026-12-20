@@ -61,6 +61,212 @@
     .jdv_object_auto(source$data)
 }
 
+# Displays ---------------------------------------------------------------------
+#
+# A display names how a value is opened: "auto" lets the producer choose,
+# "tree" forces a tree view, "object" opens an object view with the built-in
+# representations, and "print" opens one with the output of the value's
+# printing method.
+
+.jdv_displays <- c("auto", "tree", "object", "print")
+
+# The displays a session listed in its hello, computed when the hello is
+# created: none unless the host accepts object views, and "print" only where
+# printed output can be captured.
+.jdv_session_displays_now <- function() {
+  if (!"object" %in% .jdv_state$session_view_kinds) {
+    return(NULL)
+  }
+  c("auto", "tree", "object", if (.jdv_object_print_supported()) "print")
+}
+
+# The `display` argument of jdv_view() and jdv_register() when it is given:
+# exactly one of the names, as a plain string. Partial matching is not
+# allowed, because "print" runs code. A classed value is refused rather than
+# compared, since comparing it could dispatch on it. The result is the
+# package's own name, without the argument's names or other attributes, so
+# that later comparisons agree with the check.
+.jdv_display_arg <- function(display) {
+  if (
+    !is.character(display) ||
+      is.object(display) ||
+      length(display) != 1L ||
+      is.na(display)
+  ) {
+    position <- NA_integer_
+  } else {
+    position <- match(as.vector(display), .jdv_displays)
+  }
+  if (is.na(position)) {
+    jdv_abort(
+      "invalid_argument",
+      "'display' must be one of \"auto\", \"tree\", \"object\", or \"print\"."
+    )
+  }
+  .jdv_displays[[position]]
+}
+
+# The `display` parameter of a request: "auto" when it is omitted. A name that
+# this producer does not define is `invalid_request`, and a defined one that
+# the session did not list in its hello is `unsupported`, so a host can ask
+# only for what the session offered.
+.jdv_display_param <- function(params) {
+  if (!"display" %in% names(params)) {
+    return("auto")
+  }
+  display <- params$display
+  if (
+    !is.character(display) ||
+      is.object(display) ||
+      length(display) != 1L ||
+      is.na(display) ||
+      !display %in% .jdv_displays
+  ) {
+    query_error("invalid_request", "Invalid display.")
+  }
+  display <- .jdv_displays[[match(as.vector(display), .jdv_displays)]]
+  if (!display %in% .jdv_state$session_displays) {
+    query_error(
+      "unsupported",
+      paste0("This session does not offer display \"", display, "\".")
+    )
+  }
+  display
+}
+
+# jdv_source(x), or NULL for display "object", which reads the original value
+# without classifying it: jdv_source() dispatches on the value.
+.jdv_display_source <- function(x, display) {
+  if (identical(display, "object")) NULL else jdv_source(x)
+}
+
+# How a value opens with `display` in the current session: "object" or "print"
+# for an object view, "tree" for a tree view, or "source" for the view that
+# jdv_source() selects (a grid, a sequential grid, or a tree). `source` is
+# .jdv_display_source(x, display). Raises `unsupported` before anything is
+# generated when the display does not apply.
+.jdv_display_view <- function(source, display) {
+  objects <- "object" %in% .jdv_session_view_kinds()
+  no_objects <- function() {
+    query_error(
+      "unsupported",
+      paste0(
+        "The viewer does not accept object views, so display \"",
+        display,
+        "\" cannot be used."
+      )
+    )
+  }
+  switch(
+    display,
+    auto = if (.jdv_object_selected(source)) "object" else "source",
+    tree = {
+      if (identical(source$kind, "grid")) {
+        query_error(
+          "unsupported",
+          "A value that opens as a grid cannot be shown as a tree."
+        )
+      }
+      "tree"
+    },
+    object = {
+      if (!objects) {
+        no_objects()
+      }
+      "object"
+    },
+    print = {
+      if (!objects) {
+        no_objects()
+      }
+      if (identical(source$access, "sequential")) {
+        query_error("unsupported", "A sequential source cannot be printed.")
+      }
+      if (!.jdv_object_print_supported()) {
+        query_error(
+          "unsupported",
+          "Printed output can be shown only in a UTF-8 session."
+        )
+      }
+      "print"
+    }
+  )
+}
+
+# A printing method can run any code, including code that closes views or
+# ends the session. Fails when the session that was current before the
+# representations were generated has ended, so nothing is registered in a
+# later session.
+.jdv_display_check_session <- function(session) {
+  if (
+    !identical(.jdv_state$session_counter, session) ||
+      identical(.jdv_session_owner(), "none")
+  ) {
+    query_error(
+      "view_not_found",
+      "The viewer session ended while the view was being opened."
+    )
+  }
+  invisible(NULL)
+}
+
+# The representations of `x` for an object view opened as `view`.
+.jdv_display_representations <- function(x, source, view) {
+  if (identical(view, "print")) {
+    .jdv_object_print(x, source)
+  } else {
+    .jdv_object_generate(x)
+  }
+}
+
+# The classes that jdv_source() opens as sequential grids, with their
+# packages' own subclasses.
+.jdv_display_stream_classes <- function() {
+  unlist(lapply(.jdv_source_foreign_tables, function(table) {
+    c(table$classes, table$also)
+  }))
+}
+
+# Fails because a value that opens as an object view cannot follow a variable.
+# The message names the argument `what` (such as "'track = TRUE'") and the
+# display, and suggests the display that would follow the variable: "auto"
+# for a data frame or matrix, "tree" for another value that is not a stream.
+# The class attribute is read as stored, without dispatching anything.
+.jdv_display_untrackable <- function(x, source, display, what) {
+  stream <- if (is.null(source)) {
+    class_attribute <- attr(x, "class", exact = TRUE)
+    is.character(class_attribute) &&
+      any(class_attribute %in% .jdv_display_stream_classes())
+  } else {
+    identical(source$access, "sequential")
+  }
+  table <- !stream &&
+    if (is.null(source)) {
+      is.data.frame(x) || is.matrix(x)
+    } else {
+      identical(source$kind, "grid")
+    }
+  advice <- if (stream) {
+    ""
+  } else if (table) {
+    "; use display = \"auto\" to follow the variable in a grid view"
+  } else {
+    "; use display = \"tree\" to follow the variable in a tree view"
+  }
+  jdv_abort(
+    "invalid_argument",
+    paste0(
+      what,
+      " cannot be used with display = \"",
+      display,
+      "\": the value opens as an object view, which does not follow a ",
+      "variable",
+      advice,
+      "."
+    )
+  )
+}
+
 .jdv_object_representation <- function(
   type,
   text,

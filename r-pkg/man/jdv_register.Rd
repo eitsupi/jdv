@@ -9,7 +9,8 @@ jdv_register(
   title = NULL,
   mode = c("auto", "snapshot", "paged"),
   collation = NULL,
-  binding = NULL
+  binding = NULL,
+  display = c("auto", "tree", "object", "print")
 )
 }
 \arguments{
@@ -38,6 +39,10 @@ call fails. Tracking needs R 4.6.0 or later; older versions fail with the
 sources cannot be tracked. See the Details of \code{\link[=jdv_view]{jdv_view()}} for what is
 detected. \code{\link[=jdv_binding]{jdv_binding()}} finds such a binding from a variable name without
 evaluating it.}
+
+\item{display}{How to show \code{x}, as for \code{\link[=jdv_view]{jdv_view()}}: \code{"auto"}, \code{"tree"},
+\code{"object"}, or \code{"print"}. A value that opens as an object view cannot
+follow a variable, so \code{binding} must then be \code{NULL}.}
 }
 \value{
 A list with the view \code{id} and its \code{generation}. The \code{view/open} message, and

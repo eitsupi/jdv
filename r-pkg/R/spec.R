@@ -1778,6 +1778,17 @@
 #' | `"object"` | An object view with built-in representations, which dispatch no R method on the value and read no element of an ALTREP constant in its code. |
 #' | `"print"`  | An object view with the output of [print()], or of [methods::show()] for an S4 object, run once for this request. A sequential source returns `unsupported`. |
 #'
+#' The `display` argument takes exactly one of these names; abbreviations are
+#' not matched, because `"print"` runs code. Its default is `"auto"`. A request
+#' that names a display its session's `hello` did not list, including `"auto"`
+#' or `"tree"` in a session whose `hello` omits `displays`, returns
+#' `unsupported`; omitting the parameter is always valid. A `"print"` request is
+#' checked again when it is handled, so a session that can no longer capture
+#' output returns `unsupported`, and one that becomes able to later still does
+#' not accept `"print"` unless its `hello` listed it. Called from R, `"object"`
+#' and `"print"` need a session whose host accepts object views, and `"print"`
+#' needs output that can be captured at the time of the call.
+#'
 #' `"object"` and `"print"` differ in what they run. `"object"` builds the
 #' representations inside the producer: it reads the stored value and calls no
 #' [print()], [format()], or [methods::show()] method, and no other S3 or S4
@@ -1806,26 +1817,26 @@
 #' does not accept object views, `"auto"` opens what it opened before this
 #' extension, and `"object"` and `"print"` return `unsupported`.
 #'
-#' For a supported explicit `"print"` request, the producer returns the
-#' captured output as `jdv.text`. The producer supports `"print"` only where it
-#' can bound what it keeps of the output, and only while the session's locale
-#' writes UTF-8; elsewhere the request returns `unsupported` without calling
-#' the method. It captures the ordinary R output sent to the output diversion
-#' (see [sink()]) during the call, and leaves the message stream, warnings, and
-#' options such as `width` and `max.print` as they are. The capture keeps only
-#' a bounded prefix of the output, which is then cut to the limits below and
-#' marked with `truncated: true` when anything was left out. The method runs
-#' to its end even after the capture is full, and what it allocates, reads,
-#' writes elsewhere, or changes is not limited. If the method keeps the output
+#' For a supported explicit `"print"` request, the producer returns the captured
+#' output as `jdv.text`. The producer supports `"print"` only where it can bound
+#' what it keeps of the output, and only while the session's locale writes
+#' UTF-8; elsewhere the request returns `unsupported` without calling the
+#' method. It captures the ordinary R output sent to the output diversion (see
+#' [sink()]) during the call, and leaves the message stream, warnings, and
+#' options such as `width` and `max.print` as they are. The capture keeps only a
+#' bounded prefix of the output, which is then cut to the limits below and
+#' marked with `truncated: true` when anything was left out. The method runs to
+#' its end even after the capture is full, and what it allocates, reads, writes
+#' elsewhere, or changes is not limited. If the method keeps the output
 #' diversions and connections that exist when it starts, the producer restores
 #' the caller's output destination even on error or interruption. A change to
-#' the output destination that the producer detects makes the request fail
-#' with `producer_error`. Some changes cannot be detected, and the producer
-#' cannot recover output sent elsewhere or connections that the method closed.
-#' While a printing method runs, the producer rejects nested print requests
-#' and attempts to open a view. If the retained output is not valid UTF-8
-#' after removing an incomplete final character at the capture limit, the
-#' producer replaces it with a description of the value's type.
+#' the output destination that the producer detects makes the request fail with
+#' `producer_error`. Some changes cannot be detected, and the producer cannot
+#' recover output sent elsewhere or connections that the method closed. While a
+#' printing method runs, the producer rejects nested print requests and attempts
+#' to open a view. If the retained output is not valid UTF-8 after removing an
+#' incomplete final character at the capture limit, the producer replaces it
+#' with a description of the value's type.
 #'
 #' The built-in representations are:
 #'
@@ -1847,11 +1858,11 @@
 #' `jdv.text` describing the type of the value and why its code is not shown.
 #' These bounds are not part of the protocol. Code written in source does not
 #' hold such constants: a range such as `1:10` is a call there, not a value. The
-#' description of a type gives the type from [typeof()], and adds the
-#' class attribute, stored length, and `dim` attribute only when they can be
-#' read without calling a method and with bounded work; otherwise it gives the
-#' type alone. A stored length is not a row count or the number of rows left in
-#' a stream. For an explicit `"object"` display, the producer inspects the
+#' description of a type gives the type from [typeof()], and adds the class
+#' attribute, stored length, and `dim` attribute only when they can be read
+#' without calling a method and with bounded work; otherwise it gives the type
+#' alone. A stored length is not a row count or the number of rows left in a
+#' stream. For an explicit `"object"` display, the producer inspects the
 #' original value without calling a source adapter, and does not create,
 #' advance, take ownership of, or close a stream.
 #'

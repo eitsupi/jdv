@@ -1158,7 +1158,8 @@
   parent,
   mode = "auto",
   collation = NULL,
-  title = NULL
+  title = NULL,
+  display = "auto"
 ) {
   .jdv_assert_not_refreshing()
   if (!.jdv_tree_entry_is_current(parent)) {
@@ -1173,16 +1174,37 @@
       "Parent view already has the maximum number of children."
     )
   }
-  source <- jdv_source(x)
-  if (identical(source$kind, "tree")) {
+  session <- .jdv_state$session_counter
+  source <- .jdv_display_source(x, display)
+  original <- x
+  if (!is.null(source)) {
+    x <- source$data
+  }
+  view <- .jdv_display_view(source, display)
+  if (view %in% c("object", "print")) {
+    # "print" runs the method of the selected value itself, and the view
+    # describes the value it shows.
+    target <- if (identical(view, "print")) original else x
+    representations <- .jdv_display_representations(target, source, view)
+    # A printing method can close views or end the session.
+    .jdv_display_check_session(session)
+    if (!.jdv_tree_entry_is_current(parent)) {
+      query_error("view_not_found", "Parent view is no longer active.")
+    }
     return(.jdv_tree_register(
-      source$data,
+      target,
       title = title,
       parent = parent,
       reason = "child",
-      representations = if (.jdv_object_selected(source)) {
-        .jdv_object_generate(source$data)
-      }
+      representations = representations
+    ))
+  }
+  if (identical(view, "tree") || identical(source$kind, "tree")) {
+    return(.jdv_tree_register(
+      x,
+      title = title,
+      parent = parent,
+      reason = "child"
     ))
   }
 
