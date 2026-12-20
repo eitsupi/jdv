@@ -25,10 +25,11 @@
   A node below a variable opens as its own view, titled like `x$a` or
   `x[[2]]`, which does not follow the variable.
 - The resource tree lists Arrow tables and record batches and Polars data
-  frames as tables with their rows and columns, and Polars series with their
-  length, read from metadata without reading data. Arrow datasets, queries,
-  readers, nanoarrow streams, and Polars lazy frames are listed as tables
-  without running them. None of these is expanded into its internals.
+  frames as tables with their rows and columns from `dim()`, and Polars series
+  with their length. Arrow datasets, queries, and readers show their column
+  count from `names()` without running a scan or the query, and Polars lazy
+  frames show their columns from `dim()`. None of these is expanded into its
+  internals.
 
 # jdv 0.1.1
 

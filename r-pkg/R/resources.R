@@ -155,7 +155,7 @@
       label,
       " [",
       paste(
-        format(dims, scientific = FALSE, trim = TRUE),
+        ifelse(is.na(dims), "?", format(dims, scientific = FALSE, trim = TRUE)),
         collapse = " \u00d7 "
       ),
       "]"
@@ -421,9 +421,13 @@
       gone()
     }
     value <- read$value
-    # A value that refers back to its own path is listed but not expanded, so
-    # a path through it is not one the listing gives out.
-    if (.jdv_resource_seen(value, seen)) {
+    # A value that refers back to its own path, or a table of another
+    # package, is listed but not expanded, so a path through it is not one
+    # the listing gives out.
+    if (
+      .jdv_resource_seen(value, seen) ||
+        !is.null(.jdv_source_foreign(.jdv_tree_info(value)))
+    ) {
       gone()
     }
     seen[[length(seen) + 1L]] <- value
@@ -463,10 +467,12 @@
     }
   }
   # The node itself can be opened, but its children are not listed when it
-  # refers back to its path or sits at the depth limit.
+  # refers back to its path, sits at the depth limit, or is a table of another
+  # package, which is explored in its view.
   expandable <- read$status %in% c("value", "forced") &&
     length(path$steps) < .jdv_tree_path_limit &&
-    !.jdv_resource_seen(read$value, seen)
+    !.jdv_resource_seen(read$value, seen) &&
+    is.null(.jdv_source_foreign(.jdv_tree_info(read$value)))
   list(
     root = path$root,
     steps = path$steps,

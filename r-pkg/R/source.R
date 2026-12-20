@@ -98,21 +98,35 @@ jdv_source.default <- function(x, ...) {
 # when the package is already loaded. It never loads a package and never
 # dispatches on the class, so a user-defined method cannot run.
 
-# The tabular classes of other packages that jdv_source() opens as grids. An
-# entry with `shape` returns rows and columns from metadata; one with `length`
-# returns the length of a column-like object; one with neither is lazy (a
-# query, a dataset or a stream), whose row count is unknown until it runs.
+# The tabular classes of other packages that jdv_source() opens as grids.
+# `classes` are the classes with a jdv_source() method and `also` are the
+# package's own subclasses of them. `shape` returns rows and columns, where
+# the rows may be NA when they are unknown without running the object, and
+# `length` returns the length of a column-like object. Both use only the
+# package's public methods for dim(), names() and length(), which read
+# metadata or a schema. An entry with neither is described by class alone.
 .jdv_source_foreign_tables <- list(
   list(
     package = "arrow",
     classes = c("Table", "RecordBatch"),
     kind = "table",
-    shape = function(x) c(x$num_rows, x$num_columns)
+    shape = function(x) dim(x)
   ),
   list(
     package = "arrow",
     classes = c("Dataset", "arrow_dplyr_query", "RecordBatchReader"),
-    kind = "table"
+    also = c(
+      "FileSystemDataset",
+      "InMemoryDataset",
+      "UnionDataset",
+      "RecordBatchStreamReader"
+    ),
+    kind = "table",
+    # TODO: Use dim() once it no longer runs a scan or a query to count the
+    # rows of a dataset or a query (https://github.com/apache/arrow/issues/55969).
+    # Until then the columns are counted from names(), which reads the schema,
+    # and the rows are unknown.
+    shape = function(x) c(NA, length(names(x)))
   ),
   list(
     package = "nanoarrow",
@@ -121,34 +135,62 @@ jdv_source.default <- function(x, ...) {
   ),
   list(
     package = "polars",
-    classes = "polars_data_frame",
+    classes = c("polars_data_frame", "polars_lazy_frame"),
     kind = "table",
-    shape = function(x) c(x$height, x$width)
+    # A lazy frame reports NA rows: it resolves its schema but runs nothing.
+    shape = function(x) dim(x)
   ),
-  list(package = "polars", classes = "polars_lazy_frame", kind = "table"),
   list(
     package = "polars",
     classes = "polars_series",
     kind = "value",
-    length = function(x) x$len()
+    length = function(x) length(x)
   )
 )
 
-# Plain non-negative whole numbers, or NULL.
-.jdv_source_counts <- function(values, n) {
+# The entry of .jdv_source_foreign_tables for `info`, or NULL. Recognizing an
+# object calls nothing. An entry whose methods are called matches only the
+# package's own classes as the first class, so a subclass defined elsewhere
+# cannot put its own method in their place; an entry described by class
+# alone also matches subclasses. A package that is not loaded is never
+# loaded for this.
+.jdv_source_foreign <- function(info) {
+  for (entry in .jdv_source_foreign_tables) {
+    calls <- !is.null(entry$shape) || !is.null(entry$length)
+    matched <- if (calls) {
+      length(info$class) && info$class[[1L]] %in% c(entry$classes, entry$also)
+    } else {
+      any(entry$classes %in% info$class)
+    }
+    if (matched && isNamespaceLoaded(entry$package)) {
+      return(entry)
+    }
+  }
+  NULL
+}
+
+# Plain non-negative whole numbers as doubles, or NULL. With
+# `unknown_first`, the first value may be NA, for rows that are not known.
+.jdv_source_counts <- function(values, n, unknown_first = FALSE) {
   if (
     !typeof(values) %in% c("integer", "double") ||
       is.object(values) ||
-      length(values) != n ||
-      anyNA(values) ||
-      any(!is.finite(values)) ||
-      any(values < 0) ||
-      any(values != floor(values)) ||
-      any(values > 2^53 - 1)
+      length(values) != n
   ) {
     return(NULL)
   }
-  as.double(values)
+  values <- as.double(values)
+  known <- if (unknown_first && is.na(values[[1L]])) values[-1L] else values
+  if (
+    anyNA(known) ||
+      any(!is.finite(known)) ||
+      any(known < 0) ||
+      any(known != floor(known)) ||
+      any(known > 2^53 - 1)
+  ) {
+    return(NULL)
+  }
+  values
 }
 
 # The stored dimensions of a base R value, or NULL: the rows and columns of a
@@ -199,32 +241,21 @@ jdv_source.default <- function(x, ...) {
       ))
     }
   }
-  for (entry in .jdv_source_foreign_tables) {
-    # An entry whose accessor is called matches only the package's own class,
-    # not a subclass, which could override the accessor. A lazy entry calls
-    # nothing, so it also matches subclasses such as FileSystemDataset.
-    calls <- !is.null(entry$shape) || !is.null(entry$length)
-    matched <- if (calls) {
-      length(info$class) && info$class[[1L]] %in% entry$classes
-    } else {
-      any(entry$classes %in% info$class)
-    }
-    if (!matched || !isNamespaceLoaded(entry$package)) {
-      next
-    }
-    dims <- if (!is.null(entry$shape)) {
-      tryCatch(
-        .jdv_source_counts(entry$shape(x), 2L),
-        error = function(error) NULL
-      )
-    }
-    size <- if (!is.null(entry$length)) {
-      tryCatch(
-        .jdv_source_counts(entry$length(x), 1L),
-        error = function(error) NULL
-      )
-    }
-    return(list(kind = entry$kind, dim = dims, length = size, foreign = TRUE))
+  entry <- .jdv_source_foreign(info)
+  if (is.null(entry)) {
+    return(NULL)
   }
-  NULL
+  dims <- if (!is.null(entry$shape)) {
+    tryCatch(
+      .jdv_source_counts(entry$shape(x), 2L, unknown_first = TRUE),
+      error = function(error) NULL
+    )
+  }
+  size <- if (!is.null(entry$length)) {
+    tryCatch(
+      .jdv_source_counts(entry$length(x), 1L),
+      error = function(error) NULL
+    )
+  }
+  list(kind = entry$kind, dim = dims, length = size, foreign = TRUE)
 }

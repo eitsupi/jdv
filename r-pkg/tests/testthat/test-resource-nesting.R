@@ -601,3 +601,19 @@ test_that("tables of other packages are listed by shape, not by internals", {
   expect_identical(unlist(polars_entry$dim), c(4, 1))
   expect_false(polars_entry$has_children)
 })
+
+test_that("tables of other packages list no children even when asked", {
+  skip_if_not_installed("arrow")
+  res_session()
+  res_assign(jdvnest_box_arrow = list(t = arrow::arrow_table(x = 1:3)))
+  entry <- res_child_of(nest_expand("jdvnest_box_arrow", checked = FALSE), "t")
+  expect_false(entry$has_children)
+  expect_length(res_children(node = entry$id)$result$children, 0)
+  expect_null(res_rpc("resources/open", list(node = entry$id))$error)
+  below <- .jdv_resource_child_id(
+    entry$id,
+    list(type = "binding", name = "num_rows"),
+    2
+  )
+  expect_identical(res_children(node = below)$error$code, "unavailable")
+})
