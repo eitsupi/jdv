@@ -1882,6 +1882,12 @@ Deno.test("checked resource requests fail closed and preserve stale details", as
     old.request("unsafe", "resources/open", { node: "b:x", token: "page" });
     assertEquals(code(await old.browser.terminal("unsafe")), "unsupported");
     assertEquals(old.connection.writes.length, 0);
+    old.request("plain", "resources/children", { want_token: false });
+    const sent = await old.connection.nextWrite(0);
+    assertEquals((sent.params as Json).want_token, false);
+    const result = page(null, 0, 1, null);
+    old.connection.inject({ id: sent.id, result, warnings: [] });
+    assertEquals((await old.browser.terminal("plain")).result, result);
   } finally {
     old.hub.close();
   }

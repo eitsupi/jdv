@@ -900,6 +900,12 @@
 #' independently of subscriptions. This host-to-producer operation is not
 #' exposed to browser clients by the reference hub. It does not itself announce
 #' a change. A poll or a viewer request alone does not expire pages.
+#' Without host invalidation at evaluation boundaries, including in consoles
+#' that cannot observe evaluations, checks cover only observed changes.
+#' On continuation the R producer checks the total count and the last ID
+#' of the preceding page at its original position. Changes that preserve
+#' both can go undetected, including replacement of one ID-less boundary
+#' item with another.
 #'
 #' ## `resources/open`
 #'

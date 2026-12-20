@@ -302,7 +302,7 @@
   params
 }
 
-.jdv_resources_children <- function(params) {
+.jdv_resources_children <- function(params, record = NULL) {
   offset <- if (is.null(params[["offset"]])) {
     0
   } else {
@@ -338,6 +338,18 @@
   }
   names <- .jdv_resource_names()
   total <- length(names)
+  if (!is.null(record) && offset > 0) {
+    # The last retained ID reflects any shortening by the encoder.
+    if (
+      total != record$total ||
+        !identical(
+          .jdv_resource_id(names[[offset]]) %||% NA_character_,
+          record$ids[[length(record$ids)]]
+        )
+    ) {
+      .jdv_resource_stale(changed = TRUE)
+    }
+  }
   last <- min(total, offset + limit)
   page <- if (offset >= total) character() else names[seq.int(offset + 1, last)]
   list(

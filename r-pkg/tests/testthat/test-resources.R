@@ -1064,6 +1064,13 @@ test_that(
     res_assign(jdvres_tok1 = 1L, jdvres_tok2 = 2L)
     request <- '{"id":"a","method":"resources/children","params":{"limit":1}}'
     legacy <- jdv_rpc(request)
+    explicit <- sub(
+      '"limit":1',
+      '"limit":1,"want_token":false',
+      request,
+      fixed = TRUE
+    )
+    expect_identical(jdv_rpc(explicit), legacy)
     expect_length(.jdv_state$res_pages, 0)
     first <- res_children(limit = 1, want_token = TRUE)$result
     expect_type(first$token, "character")
@@ -1392,3 +1399,17 @@ test_that(
     expect_length(.jdv_state$res_pages, 0)
   }
 )
+
+test_that("checked continuation detects a shifted boundary at equal count", {
+  res_session()
+  res_assign(jdvres_bound_b = 1L, jdvres_bound_c = 2L)
+  n <- match("jdvres_bound_b", .jdv_resource_names())
+  first <- res_children(limit = n, want_token = TRUE)$result
+  expect_identical(first$children[[n]]$id, .jdv_resource_id("jdvres_bound_b"))
+  rm(list = "jdvres_bound_c", envir = globalenv())
+  res_assign(jdvres_bound_a = 3L)
+  expect_equal(length(.jdv_resource_names()), first$total_children)
+  more <- res_children(offset = first$next_offset, token = first$token)
+  expect_identical(more$error$code, "unavailable")
+  expect_identical(more$error$details$reason, "stale")
+})

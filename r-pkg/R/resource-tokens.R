@@ -120,10 +120,7 @@
   ) {
     .jdv_resource_stale()
   }
-  page <- .jdv_resources_children(params)
-  if (offset > 0 && page$total_children != record$total) {
-    .jdv_resource_stale(changed = TRUE)
-  }
+  page <- .jdv_resources_children(params, record)
   .jdv_state$res_serial <- .jdv_state$res_serial + 1
   page$token <- paste0(
     .jdv_state$session_id,
