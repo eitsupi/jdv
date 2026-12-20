@@ -6,7 +6,7 @@
 \alias{jdv_connection}
 \title{Manage the local jdv viewer connection}
 \usage{
-jdv_connect(address = NULL)
+jdv_connect(address = NULL, host = NULL)
 
 jdv_disconnect()
 
@@ -16,6 +16,15 @@ jdv_connection()
 \item{address}{Optional viewer address. When omitted, the address is selected
 from \code{options(jdv.address = ...)}, then \code{JDV_ADDRESS}, then
 \code{discovery.json} under the user cache directory (see \code{\link[=jdv_view]{jdv_view()}}).}
+
+\item{host}{Optional declaration of what the host at \code{address} accepts, a
+named list. Its \code{view_kinds} member is a character vector of the view kinds
+the host displays, such as \code{c("grid", "tree", "object")}; it must include
+\code{"grid"} and \code{"tree"}, and unknown kinds and members are ignored. It
+requires an explicit \code{address}, and holds for the session this call starts.
+Without it, an explicit address declares nothing, and an address taken from
+\code{discovery.json} uses the declaration written in that file, unless the
+address is a TCP address. See the Host view kinds part of \link{jdv_spec}.}
 }
 \value{
 A list describing the connection after the call. \code{\link[=jdv_connect]{jdv_connect()}} and
@@ -53,9 +62,10 @@ A connection opened implicitly by \code{\link[=jdv_view]{jdv_view()}} is closed 
 is closed. Calling \code{\link[=jdv_connect]{jdv_connect()}} while such a connection is open promotes
 it to a persistent connection without sending \code{hello} again. Calling
 \code{\link[=jdv_connect]{jdv_connect()}} again for the same address, or without an address while
-connected, changes nothing. Asking for a different address while connected is
-an error: call \code{\link[=jdv_disconnect]{jdv_disconnect()}} first. A later \code{\link[=jdv_view]{jdv_view()}} uses the
-existing connection and does not repeat \code{hello}.
+connected, changes nothing; omitting \code{host} keeps the declaration of the
+session, and declaring other view kinds is an error. Asking for a different
+address while connected is an error: call \code{\link[=jdv_disconnect]{jdv_disconnect()}} first. A later
+\code{\link[=jdv_view]{jdv_view()}} uses the existing connection and does not repeat \code{hello}.
 
 A peer disconnect, a failed send, or package unload ends the session. jdv
 does not reconnect automatically, and views are not resent to a later

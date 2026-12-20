@@ -1,5 +1,11 @@
 # jdv (development version)
 
+- A host can now declare which view kinds it displays before a session
+  starts, so that jdv sends a new view kind only to hosts that display it.
+  `jdv_connect()` gains a `host` argument for an explicit address, the new
+  `jdv_session_start()` starts an embedded session with a declaration, and the
+  viewer discovery file may carry one next to its address. Without a
+  declaration, jdv sends the same views as before.
 - New `jdv_rpc_response()` lets an embedding host, such as a Jupyter kernel
   extension, receive binary responses. It returns the JSON response header and
   the raw Arrow IPC body of a `stream/next` page, which `jdv_rpc()` cannot

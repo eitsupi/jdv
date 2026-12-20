@@ -1182,7 +1182,7 @@
 #' `resources/children` and `resources/open` with `unsupported`, without
 #' revealing any name or summary. The same rule applies to the built-in
 #' transport and to an embedded session, whether it is started by
-#' `jdv_session_start()` or by [jdv_register()]. The tree is available as soon
+#' [jdv_session_start()] or by [jdv_register()]. The tree is available as soon
 #' as the session exists, also before any view is open. [jdv_handle_request()]
 #' does not accept `resources/*` requests and returns `method_not_found`.
 #'
@@ -2119,7 +2119,7 @@
 #'   `list(view_kinds = c("grid", "tree", "object"))`, together with an
 #'   explicit `address`, which may be a TCP address. `host` without an
 #'   `address` is an error.
-#' - An embedding host calls `jdv_session_start()` with `host` before it
+#' - An embedding host calls [jdv_session_start()] with `host` before it
 #'   registers any view. The call starts the session and queues `hello` once,
 #'   before any `view/open`; later [jdv_register()] calls use that session.
 #'   Without it, the session starts with the first registration, as before,
@@ -2336,7 +2336,7 @@
 #' - `"transport"`: the built-in connection, whenever one is open. The
 #'   transport sends the queue itself, before the response of the request being
 #'   handled, so a notification always precedes the response that caused it.
-#' - `"embedded"`: a session started explicitly by `jdv_session_start()`, or
+#' - `"embedded"`: a session started explicitly by [jdv_session_start()], or
 #'   implicitly by the first [jdv_register()] when no connection exists. `hello`
 #'   is queued once when the session starts, before any `view/open`. The host
 #'   takes the queue with [jdv_notifications()], which returns the JSON messages

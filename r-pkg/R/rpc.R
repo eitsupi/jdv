@@ -20,10 +20,13 @@
   state$transport_hello <- FALSE
   state$transport_persistent <- FALSE
   state$transport_address <- NULL
+  state$transport_view_kinds <- NULL
   state$transport_close_reason <- NULL
   state$last_disconnect_reason <- NULL
   state$session_counter <- 0L
   state$session_id <- NULL
+  state$session_view_kinds <- NULL
+  state$session_declared_view_kinds <- NULL
   state$resources <- FALSE
   state$res_serial <- 0
   state$res_pages <- list()
@@ -250,6 +253,7 @@ jdv_abort <- function(code, message) {
     .jdv_transport_close("notification_overflow")
   } else {
     .jdv_state$embedded <- FALSE
+    .jdv_session_clear_view_kinds()
     .jdv_state$last_disconnect_reason <- "notification_overflow"
   }
   stop(jdv_condition(
@@ -281,23 +285,27 @@ jdv_abort <- function(code, message) {
 
 # Start an embedded session when nothing owns notifications yet. Returns TRUE
 # when this call started one.
-.jdv_session_ensure <- function() {
+.jdv_session_ensure <- function(view_kinds = NULL) {
   if (!identical(.jdv_session_owner(), "none")) {
     return(FALSE)
   }
-  limits <- .jdv_notification_limits()
-  .jdv_queue_reset(limits)
-  .jdv_state$embedded <- TRUE
-  hello <- .jdv_hello(.jdv_embedded_hello_limits())
-  tryCatch(
-    .jdv_notify(.jdv_json_encode(hello)),
-    error = function(error) {
+  started <- FALSE
+  # Undo everything, including on an interrupt, unless hello was queued.
+  on.exit(
+    if (!started) {
       .jdv_state$embedded <- FALSE
       .jdv_queue_reset()
       .jdv_resources_release()
-      stop(error)
-    }
+      .jdv_session_clear_view_kinds()
+    },
+    add = TRUE
   )
+  limits <- .jdv_notification_limits()
+  .jdv_queue_reset(limits)
+  .jdv_state$embedded <- TRUE
+  hello <- .jdv_hello(.jdv_embedded_hello_limits(), view_kinds)
+  .jdv_notify(.jdv_json_encode(hello))
+  started <- TRUE
   TRUE
 }
 
@@ -309,6 +317,7 @@ jdv_abort <- function(code, message) {
       !length(ls(.jdv_state$entries, all.names = TRUE))
   ) {
     .jdv_state$embedded <- FALSE
+    .jdv_session_clear_view_kinds()
     .jdv_queue_reset()
     .jdv_resources_release()
   }

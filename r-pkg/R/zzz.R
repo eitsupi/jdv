@@ -22,6 +22,7 @@
   .jdv_close_internal(notify = FALSE)
   .jdv_queue_reset()
   .jdv_state$embedded <- FALSE
+  .jdv_session_clear_view_kinds()
   .jdv_state$transport <- NULL
   .jdv_state$transport_hello <- FALSE
   .jdv_state$transport_persistent <- FALSE

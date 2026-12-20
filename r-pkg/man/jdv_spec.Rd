@@ -1147,7 +1147,7 @@ session without the capability omits the \code{capabilities} member and answers
 \code{resources/children} and \code{resources/open} with \code{unsupported}, without
 revealing any name or summary. The same rule applies to the built-in
 transport and to an embedded session, whether it is started by
-\code{jdv_session_start()} or by \code{\link[=jdv_register]{jdv_register()}}. The tree is available as soon
+\code{\link[=jdv_session_start]{jdv_session_start()}} or by \code{\link[=jdv_register]{jdv_register()}}. The tree is available as soon
 as the session exists, also before any view is open. \code{\link[=jdv_handle_request]{jdv_handle_request()}}
 does not accept \verb{resources/*} requests and returns \code{method_not_found}.
 
@@ -2058,7 +2058,7 @@ name for each instance.
 \code{list(view_kinds = c("grid", "tree", "object"))}, together with an
 explicit \code{address}, which may be a TCP address. \code{host} without an
 \code{address} is an error.
-\item An embedding host calls \code{jdv_session_start()} with \code{host} before it
+\item An embedding host calls \code{\link[=jdv_session_start]{jdv_session_start()}} with \code{host} before it
 registers any view. The call starts the session and queues \code{hello} once,
 before any \code{view/open}; later \code{\link[=jdv_register]{jdv_register()}} calls use that session.
 Without it, the session starts with the first registration, as before,
@@ -2272,7 +2272,7 @@ of that queue, reported by the \code{owner} field of \code{\link[=jdv_connection
 \item \code{"transport"}: the built-in connection, whenever one is open. The
 transport sends the queue itself, before the response of the request being
 handled, so a notification always precedes the response that caused it.
-\item \code{"embedded"}: a session started explicitly by \code{jdv_session_start()}, or
+\item \code{"embedded"}: a session started explicitly by \code{\link[=jdv_session_start]{jdv_session_start()}}, or
 implicitly by the first \code{\link[=jdv_register]{jdv_register()}} when no connection exists. \code{hello}
 is queued once when the session starts, before any \code{view/open}. The host
 takes the queue with \code{\link[=jdv_notifications]{jdv_notifications()}}, which returns the JSON messages

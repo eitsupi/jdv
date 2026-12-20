@@ -33,6 +33,13 @@
 }
 
 .jdv_resolve_address <- function() {
+  .jdv_resolve_endpoint()$address
+}
+
+# The address to connect to, and the view kinds the host declared with it. Only
+# the discovery file can carry a declaration; an address from the option or the
+# environment variable carries none.
+.jdv_resolve_endpoint <- function() {
   address <- getOption("jdv.address")
   if (!is.null(address)) {
     if (
@@ -46,11 +53,11 @@
         "Option 'jdv.address' must be one non-empty address."
       )
     }
-    return(address)
+    return(list(address = address, view_kinds = NULL))
   }
   address <- Sys.getenv("JDV_ADDRESS", unset = "")
   if (nzchar(address)) {
-    return(address)
+    return(list(address = address, view_kinds = NULL))
   }
 
   path <- .jdv_discovery_path()
@@ -66,7 +73,11 @@
     .jdv_json_parse(rawToChar(bytes)),
     error = function(error) jdv_abort("connect_failed", conditionMessage(error))
   )
-  address <- discovery$socketPath
+  # The parser rejects repeated members; `exact` keeps a member such as
+  # `socketPathOld` from being taken for a missing `socketPath`.
+  address <- if (inherits(discovery, "jdv_json_object")) {
+    discovery[["socketPath", exact = TRUE]]
+  }
   if (
     !is.character(address) ||
       length(address) != 1L ||
@@ -78,7 +89,10 @@
       "The viewer discovery file has no valid socketPath."
     )
   }
-  address
+  list(
+    address = address,
+    view_kinds = .jdv_discovery_view_kinds(discovery, address)
+  )
 }
 
 .jdv_transport_limits <- function() {
@@ -177,6 +191,8 @@
   .jdv_state$transport_hello <- FALSE
   .jdv_state$transport_persistent <- FALSE
   .jdv_state$transport_address <- NULL
+  .jdv_state$transport_view_kinds <- NULL
+  .jdv_session_clear_view_kinds()
   # A close nobody requested here is the peer ending the session.
   .jdv_state$last_disconnect_reason <- .jdv_state$transport_close_reason %||%
     "peer_closed"
@@ -362,7 +378,7 @@
   )
 }
 
-.jdv_transport_connect <- function(address = NULL) {
+.jdv_transport_connect <- function(address = NULL, view_kinds = NULL) {
   .jdv_assert_active()
   .jdv_transport_housekeeping()
   .jdv_assert_active()
@@ -381,7 +397,9 @@
     .jdv_transport_disconnect(.jdv_state$transport_epoch)
   }
   if (is.null(address)) {
-    address <- .jdv_resolve_address()
+    endpoint <- .jdv_resolve_endpoint()
+    address <- endpoint$address
+    view_kinds <- endpoint$view_kinds
   }
 
   .jdv_state$transport_epoch <- .jdv_state$transport_epoch + 1L
@@ -434,6 +452,9 @@
   .jdv_state$transport_hello <- FALSE
   .jdv_state$transport_persistent <- FALSE
   .jdv_state$transport_address <- address
+  .jdv_state$transport_view_kinds <- view_kinds
+  .jdv_state$session_view_kinds <- NULL
+  .jdv_state$session_declared_view_kinds <- NULL
   .jdv_state$transport_close_reason <- NULL
   .jdv_transport_install_task_callback(epoch)
   invisible(NULL)
@@ -469,7 +490,10 @@
 
 # The resource tree is enabled or disabled for the session when its hello is
 # created; changing `jdv.resources` later does not change a running session.
-.jdv_hello <- function(limits = .jdv_state$transport_limits) {
+.jdv_hello <- function(
+  limits = .jdv_state$transport_limits,
+  view_kinds = .jdv_state$transport_view_kinds
+) {
   .jdv_state$session_counter <- .jdv_state$session_counter + 1L
   prefix <- .jdv_state$session_prefix
   if (is.null(prefix)) {
@@ -477,6 +501,8 @@
   }
   .jdv_state$session_id <- paste0(prefix, "-", .jdv_state$session_counter)
   .jdv_state$resources <- .jdv_resources_option()
+  .jdv_state$session_declared_view_kinds <- view_kinds
+  .jdv_state$session_view_kinds <- .jdv_accepted_view_kinds(view_kinds)
   .jdv_resources_release()
   params <- list(
     protocol = 1L,
@@ -548,6 +574,14 @@
 #' @param address Optional viewer address. When omitted, the address is selected
 #'   from `options(jdv.address = ...)`, then `JDV_ADDRESS`, then
 #'   `discovery.json` under the user cache directory (see [jdv_view()]).
+#' @param host Optional declaration of what the host at `address` accepts, a
+#'   named list. Its `view_kinds` member is a character vector of the view kinds
+#'   the host displays, such as `c("grid", "tree", "object")`; it must include
+#'   `"grid"` and `"tree"`, and unknown kinds and members are ignored. It
+#'   requires an explicit `address`, and holds for the session this call starts.
+#'   Without it, an explicit address declares nothing, and an address taken from
+#'   `discovery.json` uses the declaration written in that file, unless the
+#'   address is a TCP address. See the Host view kinds part of [jdv_spec].
 #' @return
 #' A list describing the connection after the call. [jdv_connect()] and
 #' [jdv_disconnect()] return it invisibly. The members are:
@@ -574,9 +608,10 @@
 #' is closed. Calling [jdv_connect()] while such a connection is open promotes
 #' it to a persistent connection without sending `hello` again. Calling
 #' [jdv_connect()] again for the same address, or without an address while
-#' connected, changes nothing. Asking for a different address while connected is
-#' an error: call [jdv_disconnect()] first. A later [jdv_view()] uses the
-#' existing connection and does not repeat `hello`.
+#' connected, changes nothing; omitting `host` keeps the declaration of the
+#' session, and declaring other view kinds is an error. Asking for a different
+#' address while connected is an error: call [jdv_disconnect()] first. A later
+#' [jdv_view()] uses the existing connection and does not repeat `hello`.
 #'
 #' A peer disconnect, a failed send, or package unload ends the session. jdv
 #' does not reconnect automatically, and views are not resent to a later
@@ -591,7 +626,7 @@
 #' conflicts with the current connection, carry condition classes that name the
 #' reason; see [jdv_errors].
 #' @export
-jdv_connect <- function(address = NULL) {
+jdv_connect <- function(address = NULL, host = NULL) {
   .jdv_assert_active()
   if (
     !is.null(address) &&
@@ -603,6 +638,13 @@ jdv_connect <- function(address = NULL) {
     jdv_abort(
       "invalid_argument",
       "'address' must be NULL or one non-empty address."
+    )
+  }
+  view_kinds <- .jdv_host_argument(host)
+  if (!is.null(host) && is.null(address)) {
+    jdv_abort(
+      "invalid_argument",
+      "'host' must be given together with an explicit 'address'."
     )
   }
   .jdv_transport_housekeeping()
@@ -626,13 +668,27 @@ jdv_connect <- function(address = NULL) {
         )
       )
     }
+    if (
+      !is.null(host) &&
+        !.jdv_same_view_kinds(view_kinds, .jdv_state$transport_view_kinds)
+    ) {
+      jdv_abort(
+        "in_use",
+        paste0(
+          "The connected session was started with other host view kinds; ",
+          "call jdv_disconnect() before declaring different ones."
+        )
+      )
+    }
     .jdv_state$transport_persistent <- TRUE
     return(invisible(.jdv_connection_state()))
   }
   if (is.null(address)) {
-    address <- .jdv_resolve_address()
+    endpoint <- .jdv_resolve_endpoint()
+    address <- endpoint$address
+    view_kinds <- endpoint$view_kinds
   }
-  .jdv_transport_connect(address)
+  .jdv_transport_connect(address, view_kinds)
   .jdv_assert_active()
   .jdv_state$transport_persistent <- TRUE
   .jdv_notify(.jdv_json_encode(.jdv_hello()))
@@ -658,6 +714,7 @@ jdv_disconnect <- function() {
   .jdv_resources_release()
   if (isTRUE(.jdv_state$embedded) && is.null(.jdv_state$transport)) {
     .jdv_state$embedded <- FALSE
+    .jdv_session_clear_view_kinds()
     .jdv_state$last_disconnect_reason <- "disconnect"
   }
   invisible(.jdv_connection_state())
@@ -673,12 +730,12 @@ jdv_connection <- function() {
 #' Take pending notifications for an embedding host
 #'
 #' An embedding host that drives [jdv_rpc()] itself owns the notification queue
-#' of an embedded session. The session starts with the first [jdv_register()]
-#' call made while no viewer connection exists, and queues `hello` before the
-#' first `view/open`. [jdv_notifications()] removes and returns everything
-#' queued so far, in the order the messages were produced. The session, and its
-#' queue, outlive the last view so that the final `view/closed` messages can be
-#' taken; [jdv_disconnect()] ends it.
+#' of an embedded session. The session starts with [jdv_session_start()], or
+#' with the first [jdv_register()] call made while no viewer connection exists,
+#' and queues `hello` before the first `view/open`. [jdv_notifications()]
+#' removes and returns everything queued so far, in the order the messages were
+#' produced. The session, and its queue, outlive the last view so that the final
+#' `view/closed` messages can be taken; [jdv_disconnect()] ends it.
 #'
 #' @return
 #' A character vector of JSON notification messages in FIFO order, one message

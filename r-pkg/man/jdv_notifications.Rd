@@ -16,12 +16,12 @@ connection owns the notifications, which are then sent by the transport.
 }
 \description{
 An embedding host that drives \code{\link[=jdv_rpc]{jdv_rpc()}} itself owns the notification queue
-of an embedded session. The session starts with the first \code{\link[=jdv_register]{jdv_register()}}
-call made while no viewer connection exists, and queues \code{hello} before the
-first \code{view/open}. \code{\link[=jdv_notifications]{jdv_notifications()}} removes and returns everything
-queued so far, in the order the messages were produced. The session, and its
-queue, outlive the last view so that the final \code{view/closed} messages can be
-taken; \code{\link[=jdv_disconnect]{jdv_disconnect()}} ends it.
+of an embedded session. The session starts with \code{\link[=jdv_session_start]{jdv_session_start()}}, or
+with the first \code{\link[=jdv_register]{jdv_register()}} call made while no viewer connection exists,
+and queues \code{hello} before the first \code{view/open}. \code{\link[=jdv_notifications]{jdv_notifications()}}
+removes and returns everything queued so far, in the order the messages were
+produced. The session, and its queue, outlive the last view so that the final
+\code{view/closed} messages can be taken; \code{\link[=jdv_disconnect]{jdv_disconnect()}} ends it.
 }
 \details{
 Every notification source uses the same queue: registration, closing,
