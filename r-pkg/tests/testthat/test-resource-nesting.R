@@ -426,3 +426,31 @@ test_that("lazy Arrow and Polars objects are listed without running them", {
   }
   expect_identical(traced, 0L)
 })
+
+test_that("checked navigation passes through unnamed elements", {
+  skip_if_not(.jdv_track_supported())
+  res_session()
+  res_assign(jdvnest_unnamed = list(list(1, 2), expression(a), pairlist(3)))
+  page <- nest_expand("jdvnest_unnamed")
+  for (child in page$children) {
+    below <- res_children(node = child$id, token = page$token)
+    expect_null(below$error)
+    opened <- res_rpc(
+      "resources/open",
+      list(node = below$result$children[[1]]$id, token = below$result$token)
+    )
+    expect_null(opened$error)
+  }
+  # A name given later to an unnamed position is a change on the path.
+  first <- res_children(node = page$children[[1]]$id, token = page$token)$result
+  value <- get("jdvnest_unnamed", globalenv())
+  names(value) <- c("named", "", "")
+  assign("jdvnest_unnamed", value, globalenv())
+  expect_identical(
+    res_rpc(
+      "resources/open",
+      list(node = first$children[[1]]$id, token = first$token)
+    )$error$details$reason,
+    "stale"
+  )
+})
