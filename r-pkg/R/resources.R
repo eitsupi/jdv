@@ -921,19 +921,31 @@
   }
   # Describing a binding without a fingerprint may run a method of a table of
   # another package, which may change any binding. Check every fingerprinted
-  # entry once more and describe again those that no longer match; that runs
-  # no method, so the entries then agree with the bindings as the scan ends.
-  if (any(code[!reuse] == 0L)) {
+  # entry once more and describe again those that no longer match, until a
+  # pass describes only fingerprinted bindings, which runs no method; the
+  # entries then agree with the bindings as the scan ends. Methods that keep
+  # changing bindings end the checks after a few passes, and the cache is then
+  # dropped, so that the next scan describes everything again.
+  ran_method <- any(code[!reuse] == 0L)
+  passes <- 0L
+  while (ran_method && passes < .jdv_resources_scan_passes) {
+    passes <- passes + 1L
     again <- .jdv_resources_fingerprint(names)
-    if (is.null(again)) {
-      stale <- code != 0L
+    stale <- if (is.null(again)) {
+      code != 0L
     } else {
-      stale <- code != 0L &
+      code != 0L &
         (again$code != code | again$a != a | again$b != b | again$c != c)
     }
-    for (i in which(stale)) {
+    stale <- which(stale)
+    for (i in stale) {
       describe(i)
     }
+    ran_method <- any(code[stale] == 0L)
+  }
+  if (ran_method) {
+    .jdv_state$res_cache <- NULL
+    return(entries)
   }
   .jdv_state$res_cache <- list(
     names = names,
@@ -959,6 +971,9 @@
     error = function(error) list(code = 0L, a = 0, b = 0, c = 0)
   )
 }
+
+# The most passes that check reused entries again within one scan.
+.jdv_resources_scan_passes <- 4L
 
 # The fingerprints of the global environment bindings `names`, or NULL when
 # they cannot be taken, in which case nothing is reused.

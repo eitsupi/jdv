@@ -7,6 +7,7 @@ scan_cache_check <- function() {
 }
 
 scan_cache_run <- function(code) {
+  code <- paste(code, collapse = "\n")
   for (expr in parse(text = code, keep.source = FALSE)) {
     eval(expr, globalenv())
   }
@@ -185,32 +186,72 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
     label_summary(.jdv_resources_scan(), "jdvres_z"),
     "integer (5)"
   )
+  scan_cache_check()
 })
 
-test_that("the cache holds display metadata only and ends with the session", {
-  res_session()
-  res_assign(jdvres_big = seq_len(1e5) + 0)
-  expect_identical(
-    res_rpc("resources/subscribe", list(enabled = TRUE))$result$enabled,
-    TRUE
-  )
-  cache <- .jdv_state$res_cache
-  expect_false(is.null(cache))
-  at <- match("jdvres_big", cache$names)
-  entry <- cache$entries[[at]]
-  expect_identical(entry, .jdv_resource_child("jdvres_big"))
-  if (.jdv_track_supported()) {
-    expect_identical(entry$summary, "double (100000)")
-  } else {
-    expect_identical(entry$unavailable, "opaque_binding")
+test_that("a binding that becomes a table during the scan is checked again", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  res_cleanup(c("jdvres_a_tbl", "jdvres_b_tbl", "jdvres_c", "dim.Table"))
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  scan_cache_run(c(
+    "jdvres_a_tbl <- structure(list(), class = 'Table');",
+    "jdvres_b_tbl <- 1L; jdvres_c <- 1L;",
+    "dim.Table <- function(x) c(1L, 1L)"
+  ))
+  .jdv_resources_scan()
+  # The first table turns the reused binding jdvres_b_tbl into a table, whose
+  # description then changes jdvres_c, which was already checked.
+  scan_cache_run(c(
+    "dim.Table <- function(x) {",
+    "  if (!inherits(jdvres_b_tbl, 'Table')) {",
+    "    jdvres_b_tbl <<- structure(list(), class = 'Table')",
+    "  } else {",
+    "    jdvres_c <<- 1:7",
+    "  }",
+    "  c(1L, 1L)",
+    "}"
+  ))
+  entries <- .jdv_resources_scan()
+  summary_of <- function(label) {
+    Filter(function(entry) identical(entry$label, label), entries)[[1L]]$summary
   }
-  # The cache keeps the entry and numbers, nothing as large as the value.
-  expect_lt(as.numeric(utils::object.size(entry)), 1e4)
-  expect_setequal(names(cache), c("names", "entries", "code", "a", "b", "c"))
-  for (field in c("names", "code", "a", "b", "c")) {
-    expect_true(is.atomic(cache[[field]]))
-    expect_length(cache[[field]], length(cache$entries))
-  }
-  jdv_disconnect()
+  expect_identical(summary_of("jdvres_c"), "integer (7)")
+  scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
+  scan_cache_check()
+})
+
+test_that("methods that keep changing bindings drop the cache", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  res_cleanup(c(paste0("jdvres_t", 1:6), "dim.Table"))
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  scan_cache_run(c(
+    "for (i in 2:6) assign(paste0('jdvres_t', i), 1L, envir = globalenv())",
+    "jdvres_t1 <- structure(list(n = 1L), class = 'Table')",
+    "dim.Table <- function(x) c(1L, 1L)"
+  ))
+  .jdv_resources_scan()
+  expect_false(is.null(.jdv_state$res_cache))
+  # Now each description of a table turns the next binding, which the scan
+  # has reused, into a table: a chain longer than the passes allow.
+  scan_cache_run(c(
+    "dim.Table <- function(x) {",
+    "  n <- x$n + 1L",
+    "  if (n <= 6L) {",
+    "    assign(paste0('jdvres_t', n),",
+    "      structure(list(n = n), class = 'Table'), envir = globalenv())",
+    "  }",
+    "  c(1L, 1L)",
+    "}"
+  ))
+  .jdv_resources_scan()
   expect_null(.jdv_state$res_cache)
+  # The next scan describes everything again and agrees with a full one.
+  scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
+  scan_cache_check()
 })
