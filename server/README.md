@@ -206,15 +206,17 @@ browser tags each fetch with a local counter, unrelated to a view generation; a
 response from before a refresh or a collapse is discarded. When the session
 closes, the explorer and its requests are discarded.
 
-When the session also declared `capabilities.resource_tokens`, every request of
-the explorer is checked. The root listing starts with `want_token: true`; a
-node's first page and an `Open` carry the token of the parent page that listed
-the node, and a next page carries the token of the page before it. This is why a
-refresh reads nodes top-down. A stale answer (`unavailable` with
-`details.reason` `stale`) starts one refresh from the root. A stale `Open` is
-not sent again: the explorer says that the listing changed and leaves the next
-`Open` to the user. A stale answer during the refresh that a stale answer
-started is shown on the node with a `Refresh` button instead of being retried.
+When the session also declared `capabilities.resource_tokens`, the explorer
+checks every `resources/children` and `resources/open` request. The root listing
+starts with `want_token: true`; a node's first page and an `Open` carry the
+token of the parent page that listed the node, and a next page carries the token
+of the page before it. This is why a refresh reads nodes top-down. A stale
+answer (`unavailable` with `details.reason` `stale`) starts one refresh from the
+root. A stale `Open` is not sent again: the explorer says that the listing
+changed and leaves the next `Open` to the user. A stale `resources/children`
+answer during the refresh that a stale answer started is shown on the node with
+a `Refresh` button instead of being retried. A node expanded while its parent is
+read again waits for the parent's fresh listing.
 
 UI state (expansion, loaded pages, paging) is kept per path, the list of node
 ids from the root, so a node that the producer lists under two parents has

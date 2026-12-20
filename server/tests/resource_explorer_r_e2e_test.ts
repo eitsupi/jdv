@@ -735,11 +735,20 @@ Deno.test({
           (value) => value.includes("inner"),
           "the children of holder",
         );
-        await rEval(arf, "holder$inner <- list(a = 1, b = 2, c = 3)");
+        // The same evaluation adds a mark deep in another expanded branch
+        // without changing the root listing: it shows up only if the stale
+        // answer made the explorer read the listing again.
+        await rEval(
+          arf,
+          "holder$inner <- list(a = 1, b = 2, c = 3); " +
+            "box$deep$l2$l3$relisted <- 1",
+        );
         await clickWhenIdle(page, "Expand inner", "#resources");
         await waitForLabels(
           page,
-          (value) => value.includes("c") && value.includes("b"),
+          (value) =>
+            value.includes("c") && value.includes("b") &&
+            value.includes("relisted"),
           "the changed node after the stale listing",
         );
 
@@ -781,14 +790,15 @@ Deno.test({
           "the view opened from the first page",
         );
 
-        // A refresh keeps the expanded nodes, including those on later pages.
+        // A refresh keeps the expanded nodes, including those on later pages,
+        // and reads them again: a silent rename shows up only after it.
+        await rEval(arf, 'names(many$late) <- "after_refresh"');
         await clickWhenIdle(page, "Refresh", "#resources .resource-header");
-        await new Promise((resolve) => setTimeout(resolve, 500));
         current = await waitForLabels(
           page,
           (value) =>
-            value.includes("x") && value.includes("l4") &&
-            value.includes("c"),
+            value.includes("after_refresh") && !value.includes("x") &&
+            value.includes("l4") && value.includes("c"),
           "the expanded nodes after a refresh",
         );
 
@@ -818,6 +828,8 @@ Deno.test({
           (value) => value.includes("extra") && value.includes("l4"),
           "the branch after a change notice",
         );
+        await waitForIdle(page);
+        assert((await labels(page)).includes("l4"));
         assertEquals(
           await count(page, '#resources .resource-note[data-state="error"]'),
           0,

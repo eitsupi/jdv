@@ -431,8 +431,9 @@ function followRefresh(explorer, node) {
 }
 
 /**
- * Stops the wait of the record at a path and of everything below it; a record
- * that was loaded is read again when it is next expanded.
+ * Stops the wait of the record at a path and of everything below it. Each one
+ * is marked stale, whether or not it was ever loaded, so it is read again when
+ * it is next expanded or when its parent's listing is next complete.
  */
 function retireWaiting(explorer, path) {
   for (const record of explorer.nodes.values()) {
@@ -441,7 +442,7 @@ function retireWaiting(explorer, path) {
       path.every((id, index) => record.path[index] === id)
     ) {
       record.awaiting = false;
-      if (record.loaded) record.stale = true;
+      record.stale = true;
     }
   }
 }
@@ -499,11 +500,19 @@ function dropSubtree(explorer, path) {
 
 /**
  * Expands a node. Returns true when its children must be fetched: they were
- * never loaded, or a refresh passed while the node was out of sight.
+ * never loaded, or a refresh passed while the node was out of sight. While the
+ * parent's listing is being read again the node waits for it instead, so it is
+ * fetched with a token from the fresh listing (see `finishLoad`).
  */
 export function expand(explorer, node) {
   node.expanded = true;
-  return !explorer.closed && !node.loading && (!node.loaded || node.stale);
+  if (explorer.closed || node.loading) return false;
+  const parent = parentOf(explorer, node);
+  if (parent && (parent.awaiting || (parent.loading && parent.sweep))) {
+    node.awaiting = true;
+    return false;
+  }
+  return !node.loaded || node.stale;
 }
 
 /**
@@ -521,6 +530,8 @@ export function collapse(node, explorer = null) {
   const cancelId = node.requestId;
   node.requestId = null;
   node.loading = false;
+  // The cancelled fetch may have been the last one of a recovery.
+  if (explorer) settleRecovery(explorer);
   return cancelId;
 }
 
@@ -555,7 +566,8 @@ export function refreshAll(explorer) {
     node.loading = false;
     node.sweep = null;
     node.awaiting = reached.has(node);
-    if (!node.awaiting && node.loaded) node.stale = true;
+    // A first fetch retired here must run again as well.
+    if (!node.awaiting) node.stale = true;
   }
   return { targets: [explorer.root], cancelIds };
 }

@@ -977,3 +977,94 @@ Deno.test("only one automatic refresh answers stale responses at a time", () => 
   failLoad(explorer, root, again, "boom");
   assertEquals(explorer.recovery, "idle");
 });
+
+Deno.test("a first fetch retired by a refresh runs again with the fresh listing", () => {
+  const explorer = createExplorer({ checked: true });
+  const root = explorer.root;
+  checkedLoad(explorer, root, 0, checkedPage("t1", 0, [dir("a")]));
+  const a = nodeFor(explorer, ["a"]);
+  expand(explorer, a);
+  checkedLoad(explorer, a, 0, checkedPage("a1", 0, [dir("b")]));
+  const b = nodeFor(explorer, ["a", "b"]);
+  // b is expanded and its first page is still in flight.
+  expand(explorer, b);
+  assert(start(explorer, b, 0));
+  refreshAll(explorer);
+  assert(a.awaiting && b.awaiting && !b.loaded);
+  // a is folded and opened again before the root answers.
+  collapse(a, explorer);
+  assert(!b.awaiting && b.stale);
+  const rootDone = checkedLoad(
+    explorer,
+    root,
+    0,
+    checkedPage("t2", 0, [dir("a")]),
+  );
+  assertEquals(rootDone.follow, []);
+  assert(expand(explorer, a));
+  const aDone = checkedLoad(explorer, a, 0, checkedPage("a2", 0, [dir("b")]));
+  assertEquals(aDone.follow, [b]);
+  assertEquals(start(explorer, b, 0).params.token, "a2");
+});
+
+Deno.test("folding the last node of a recovery ends the recovery", () => {
+  const explorer = createExplorer({ checked: true });
+  const root = explorer.root;
+  checkedLoad(explorer, root, 0, checkedPage("t1", 0, [dir("a"), dir("b")]));
+  const a = nodeFor(explorer, ["a"]);
+  const b = nodeFor(explorer, ["b"]);
+  expand(explorer, a);
+  expand(explorer, b);
+  checkedLoad(explorer, a, 0, checkedPage("a1", 0, [entry("x")]));
+  checkedLoad(explorer, b, 0, checkedPage("b1", 0, [entry("y")]));
+  assert(beginStaleRecovery(explorer));
+  refreshAll(explorer);
+  const done = checkedLoad(
+    explorer,
+    root,
+    0,
+    checkedPage("t2", 0, [dir("a"), dir("b")]),
+  );
+  assertEquals(done.follow, [a, b]);
+  start(explorer, a, 0, { refresh: true });
+  start(explorer, b, 0, { refresh: true });
+  // A sibling is still in flight, so the recovery goes on.
+  collapse(a, explorer);
+  assertEquals(explorer.recovery, "running");
+  collapse(b, explorer);
+  assertEquals(explorer.recovery, "idle");
+  assert(beginStaleRecovery(explorer));
+});
+
+Deno.test("a node expanded while its parent is read again waits for it", () => {
+  const explorer = createExplorer({ checked: true });
+  const root = explorer.root;
+  checkedLoad(explorer, root, 0, checkedPage("t1", 0, [dir("a")]));
+  const a = nodeFor(explorer, ["a"]);
+  refreshAll(explorer);
+  const run = start(explorer, root, 0, { refresh: true });
+  assert(!expand(explorer, a), "The old token is not used.");
+  assert(a.awaiting && isFetching(explorer));
+  const done = finishLoad(
+    explorer,
+    root,
+    run,
+    checkedPage("t2", 0, [dir("a")]),
+  );
+  assertEquals(done.follow, [a]);
+  assertEquals(start(explorer, a, 0, { refresh: true }).params.token, "t2");
+  // When the parent fails instead, the node is fetched after a retry.
+  refreshAll(explorer);
+  collapse(a, explorer);
+  const failing = start(explorer, root, 0, { refresh: true });
+  assert(!expand(explorer, a));
+  failLoad(explorer, root, failing, "boom");
+  assert(!a.awaiting && a.stale && !isFetching(explorer));
+  const retried = checkedLoad(
+    explorer,
+    root,
+    0,
+    checkedPage("t3", 0, [dir("a")]),
+  );
+  assertEquals(retried.follow, [a]);
+});
