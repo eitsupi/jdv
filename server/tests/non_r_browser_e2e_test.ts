@@ -296,6 +296,8 @@ Deno.test({
         refreshed: (generation) =>
           generation === 3
             ? [{ type: "jdv.source", media_type: "text/plain", data: "v3" }]
+            : generation === 5
+            ? [{ type: "acme.chart", media_type: "image/png", data: "" }]
             : [
               {
                 type: "jdv.source",
@@ -450,6 +452,47 @@ Deno.test({
           [reoffered.choices, reoffered.choice, reoffered.controlsDisplay],
           [["Source", "Text"], "jdv.source", "flex"],
         );
+        // An invalid generation also forgets the picked type.
+        await selectOption(page, "#object-choice", "jdv.text");
+        await clickButton(
+          page,
+          "Refresh",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-error")?.textContent ===
+            "This object view cannot be displayed: no representation is plain text.";
+        });
+        assertEquals(
+          (await evaluate(page, objectState)).controlsDisplay,
+          "none",
+        );
+        await clickButton(
+          page,
+          "Refresh",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-content")?.textContent ===
+            "v6";
+        });
+        const afterInvalid = await evaluate(page, objectState);
+        assertEquals(
+          [
+            afterInvalid.choice,
+            afterInvalid.error,
+            afterInvalid.controlsDisplay,
+          ],
+          ["jdv.source", null, "flex"],
+        );
 
         // An invalid descriptor shows an error instead of content, and the
         // controls of the previous view are not left above it.
@@ -493,7 +536,7 @@ Deno.test({
           const document =
             (globalThis as unknown as { document: BrowserDocument }).document;
           return document.querySelector("#object-content")?.textContent ===
-            "v4";
+            "v6";
         });
         assertEquals(
           (await evaluate(page, objectState)).controlsDisplay,
@@ -514,7 +557,7 @@ Deno.test({
         });
         // Closing another view keeps the selected one.
         const kept = await evaluate(page, objectState);
-        assertEquals([kept.viewerHidden, kept.content], [false, "v4"]);
+        assertEquals([kept.viewerHidden, kept.content], [false, "v6"]);
         await clickButton(
           page,
           "Close view",
@@ -536,8 +579,10 @@ Deno.test({
             "fixture-object view/refresh 1",
             "fixture-object view/refresh 2",
             "fixture-object view/refresh 3",
+            "fixture-object view/refresh 4",
+            "fixture-object view/refresh 5",
             "fixture-invalid view/close 1",
-            "fixture-object view/close 4",
+            "fixture-object view/close 6",
           ],
         );
       });
