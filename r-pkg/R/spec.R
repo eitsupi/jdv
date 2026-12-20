@@ -886,12 +886,12 @@
 #' extension. A false `want_token` behaves like omission.
 #'
 #' A node id identifies a resource. A token checks observations in its issuing
-#' session. Offsets address the live listing. No snapshot is held. Malformed
-#' token types or lengths give `invalid_request`. An expired, foreign or
-#' mismatched token or an observed change gives `unavailable` with
-#' `error.details.reason` equal to `stale`. List again from the root. Never
-#' retry an open automatically. Keep tokens with the originating connection and
-#' session and discard them on disconnect.
+#' session. Offsets address the live listing; the protocol does not require a
+#' snapshot. Malformed token types or lengths give `invalid_request`. An
+#' expired, foreign or mismatched token or an observed change gives
+#' `unavailable` with `error.details.reason` equal to `stale`. List again from
+#' the root. Never retry an open automatically. Keep tokens with the originating
+#' connection and session and discard them on disconnect.
 #'
 #' A host that knows of an operation that may have changed the resources may
 #' send a `resources/invalidate` request with empty params to expire all
@@ -1026,18 +1026,18 @@
 #' The R producer declares `resource_tokens` when resources are enabled. It
 #' retains at most 64 checked pages and 16 MiB of encoded page charges, evicting
 #' oldest pages first. Only returned entries are recorded, never the underlying
-#' values. Continuation preserves earlier pages subject to these limits. Legacy
-#' requests allocate no page records. Subscription changes detected by polling,
-#' a mismatch in the selected binding's display metadata or a changed count
-#' observed on continuation expire all pages. Validation adds no full scan. On
-#' continuation it checks the total count and the last id of the preceding page
-#' at its original position. Changes that preserve both can go undetected,
-#' including replacement of one id-less boundary item with another. Without
-#' explicit invalidation, unobserved insertions, deletions, replacement under
-#' the same name with identical metadata, and in-place changes can escape
-#' detection. A request that omits both `want_token` and `token` receives a
-#' response byte for byte identical to one from a producer without checked
-#' listings, for the same request and data.
+#' values, and no snapshot of the listing is held. Continuation preserves
+#' earlier pages subject to these limits. Legacy requests allocate no page
+#' records. Subscription changes detected by polling, a mismatch in the selected
+#' binding's display metadata or a changed count observed on continuation expire
+#' all pages. Validation adds no full scan. On continuation it checks the total
+#' count and the last id of the preceding page at its original position. Changes
+#' that preserve both can go undetected, including replacement of one id-less
+#' boundary item with another. Without explicit invalidation, unobserved
+#' insertions, deletions, replacement under the same name with identical
+#' metadata, and in-place changes can escape detection. A request that omits
+#' both `want_token` and `token` receives a response byte for byte identical to
+#' one from a producer without checked listings, for the same request and data.
 #'
 #' Root ids retain their binding encoding. The reserved descendant form starts
 #' with `p:`, a byte-length-prefixed root id, then typed steps (`i` for a
