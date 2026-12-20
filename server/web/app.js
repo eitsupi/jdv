@@ -44,6 +44,7 @@ import {
   openParams,
   refreshAll,
   refreshDue,
+  restartExplorer,
   rowLabel,
   rowSummaryText,
   startLoad,
@@ -2776,7 +2777,7 @@ function loadResources(session, node, offset, options = {}) {
     if (continueAt !== null) loadResources(session, node, continueAt);
     else {
       for (const child of follow) {
-        loadResources(session, child, 0, { refresh: true });
+        loadResources(session, child, 0, { refresh: true, follow: true });
       }
       renderExplorer(session);
       refreshWhenDue(session);
@@ -2789,7 +2790,7 @@ function loadResources(session, node, offset, options = {}) {
       return;
     }
     const message = isStale(error)
-      ? "The listing changed while it was read again. Refresh to try again."
+      ? "The listing changed or expired while it was read again."
       : error?.code
       ? error.code + ": " + error.message
       : error?.message ?? String(error);
@@ -2824,6 +2825,18 @@ function toggleResourceNode(session, parent, child) {
   } else if (expand(entry.explorer, node)) {
     loadResources(session, node, 0);
   } else renderExplorer(session);
+}
+
+// Forgets the whole listing and reads its first page again (see
+// `restartExplorer`).
+function restartResources(session) {
+  const entry = explorers.get(session);
+  if (!entry) return;
+  const { targets, cancelIds } = restartExplorer(entry.explorer);
+  cancelResourceRequests(cancelIds);
+  entry.status = null;
+  for (const node of targets) loadResources(session, node, 0);
+  renderExplorer(session);
 }
 
 function refreshResources(session) {
@@ -2885,8 +2898,11 @@ async function openResource(session, parent, child) {
       entry.status = {
         state: "stale",
         text: refreshing
-          ? "The listing changed, so it is read again. Open the item again."
-          : "The listing changed. Refresh it and open the item again.",
+          ? "The listing changed or expired and is read again. " +
+            "Open the item again."
+          : "The listing changed or expired. Refresh it and open the item " +
+            "again.",
+        restart: true,
       };
     } else {
       entry.status = {
@@ -2948,6 +2964,20 @@ function buildExplorerFrame(session, entry) {
   entry.bodyElement = body;
 }
 
+const RESTART_HINT = "If an item stays stale after a refresh, restart the " +
+  "listing: every node is collapsed and only the first page is read again, " +
+  "so the item can be opened as soon as it appears.";
+
+function restartButton(session) {
+  const restart = document.createElement("button");
+  restart.type = "button";
+  restart.dataset.action = "restart-resources";
+  restart.textContent = "Restart listing";
+  restart.title = RESTART_HINT;
+  restart.addEventListener("click", () => restartResources(session));
+  return restart;
+}
+
 function renderExplorer(session) {
   const entry = explorers.get(session);
   if (!entry) return;
@@ -2959,6 +2989,7 @@ function renderExplorer(session) {
   if (entry.status) {
     status.dataset.state = entry.status.state;
     status.textContent = entry.status.text;
+    if (entry.status.restart) status.append(" ", restartButton(session));
     status.hidden = false;
   } else {
     status.hidden = true;
@@ -3061,7 +3092,9 @@ function renderResourceBody(session, explorer, node, ancestors) {
   if (node.loading || node.awaiting) {
     notes.push(node.loaded ? "Refreshing…" : "Loading…");
   }
-  if (node.error) notes.push(node.error);
+  // While the node waits for its parent, an old error and its Retry would use
+  // a token of the old listing.
+  if (node.error && !node.awaiting) notes.push(node.error);
   if (
     node.loaded && !node.loading && !node.error && children.length === 0 &&
     !hasMore(node)
@@ -3075,16 +3108,18 @@ function renderResourceBody(session, explorer, node, ancestors) {
     const item = document.createElement("li");
     item.className = "resource-note muted";
     item.textContent = note;
-    if (note === node.error) {
+    if (note === node.error && !node.awaiting) {
       item.dataset.state = "error";
       const retry = document.createElement("button");
       retry.type = "button";
-      // A stale page cannot be fetched again with its token; only reading the
-      // listing again from the root can resolve it.
+      // A stale page cannot be fetched again with its token. A refresh that
+      // met it again may keep meeting it when the producer expires early
+      // pages, so the listing is restarted from its first page instead.
       if (node.errorStale) {
-        retry.dataset.action = "refresh-resources";
-        retry.textContent = "Refresh";
-        retry.addEventListener("click", () => refreshResources(session));
+        retry.dataset.action = "restart-resources";
+        retry.textContent = "Restart listing";
+        retry.title = RESTART_HINT;
+        retry.addEventListener("click", () => restartResources(session));
       } else {
         retry.dataset.action = "retry-resources";
         retry.textContent = "Retry";

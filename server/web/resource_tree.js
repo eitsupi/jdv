@@ -207,7 +207,10 @@ export function hasMore(node) {
  */
 export function startLoad(explorer, node, offset, options = {}) {
   if (explorer.closed) return null;
-  if (offset !== 0 && node.awaiting) return null;
+  // A node that waits for its parent's fresh listing is fetched only by the
+  // refresh that follows that listing (`follow`), never by a retry or a next
+  // page that would use a token of the old listing.
+  if (node.awaiting && !(offset === 0 && options.follow)) return null;
   let listingToken = null;
   if (explorer.checked) {
     listingToken = offset === 0
@@ -569,6 +572,32 @@ export function refreshAll(explorer) {
     // A first fetch retired here must run again as well.
     if (!node.awaiting) node.stale = true;
   }
+  return { targets: [explorer.root], cancelIds };
+}
+
+/**
+ * Restarts the listing: every node is forgotten and every fetch in flight is
+ * retired, and only the root is returned to be fetched from offset 0. Unlike a
+ * refresh, nothing that was loaded or expanded is read again, so no page read
+ * for the restart pushes out the token of a page the user acts on next. A
+ * producer that keeps only a limited number of checked pages can otherwise
+ * expire the early pages of a large listing during every refresh. The hidden
+ * filter and the Opens in flight are kept.
+ */
+export function restartExplorer(explorer) {
+  const cancelIds = [];
+  for (const node of [explorer.root, ...explorer.nodes.values()]) {
+    if (node.requestId) cancelIds.push(node.requestId);
+    node.requestId = null;
+    node.generation++;
+    node.loading = false;
+    node.awaiting = false;
+  }
+  explorer.nodes.clear();
+  explorer.root = createNode(null, []);
+  explorer.recovery = "idle";
+  // The fetch this starts covers the change notices received so far.
+  explorer.dirty = false;
   return { targets: [explorer.root], cancelIds };
 }
 

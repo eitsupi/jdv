@@ -724,6 +724,11 @@ Deno.test({
           "the nested listing read again",
         );
         assertEquals(await views(), opened);
+        // The notice offers to restart the listing in case it stays stale.
+        assertEquals(
+          await count(page, `${status} [data-action="restart-resources"]`),
+          1,
+        );
         // The expanded levels were read again with the fresh listing.
         assert((await labels(page)).includes("l4"));
 

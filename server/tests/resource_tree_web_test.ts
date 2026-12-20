@@ -24,6 +24,7 @@ import {
   openParams,
   refreshAll,
   refreshDue,
+  restartExplorer,
   rowLabel,
   rowSummaryText,
   startLoad,
@@ -61,7 +62,8 @@ const page = (
 });
 
 function load(explorer: Any, node: Any, offset: number, result: unknown) {
-  const token = startLoad(explorer, node, offset);
+  // Like the viewer, a node waiting for its parent is fetched as a follow-up.
+  const token = startLoad(explorer, node, offset, { follow: true });
   assert(token, "The fetch should start.");
   return finishLoad(explorer, node, token, result);
 }
@@ -324,7 +326,10 @@ function sweep(
   const offsets: string[] = [];
   let offset: number | null = 0;
   while (offset !== null) {
-    const token = startLoad(explorer, node, offset, { refresh: true });
+    const token = startLoad(explorer, node, offset, {
+      refresh: true,
+      follow: true,
+    });
     assert(token, `The sweep should request offset ${offset}.`);
     offsets.push(String(offset));
     const result = finishLoad(explorer, node, token, answer(offset));
@@ -372,7 +377,7 @@ Deno.test("a refresh reads the loaded pages again and keeps the state of a node 
 
 Deno.test("the listing stays whole until the sweep has finished", () => {
   const { explorer, p } = loadedParent();
-  const first = startLoad(explorer, p, 0, { refresh: true })!;
+  const first = startLoad(explorer, p, 0, { refresh: true, follow: true })!;
   const result = finishLoad(
     explorer,
     p,
@@ -383,7 +388,7 @@ Deno.test("the listing stays whole until the sweep has finished", () => {
   assertEquals(p.children.length, 300);
   // A refresh in progress does not allow Load more or another page.
   assertEquals(startLoad(explorer, p, 5), null);
-  const second = startLoad(explorer, p, 200, { refresh: true })!;
+  const second = startLoad(explorer, p, 200, { refresh: true, follow: true })!;
   finishLoad(explorer, p, second, page(200, tables(200, 300), null, 300));
   assertEquals(p.children.length, 300);
 });
@@ -515,8 +520,8 @@ Deno.test("dropping a node drops its subtree and cancels its fetches", () => {
 
 Deno.test("a stale sweep response is discarded", () => {
   const { explorer, p } = loadedParent();
-  const old = startLoad(explorer, p, 0, { refresh: true })!;
-  const newer = startLoad(explorer, p, 0, { refresh: true })!;
+  const old = startLoad(explorer, p, 0, { refresh: true, follow: true })!;
+  const newer = startLoad(explorer, p, 0, { refresh: true, follow: true })!;
   const stale = finishLoad(explorer, p, old, page(0, tables(0, 200), 200, 300));
   assertEquals(stale.applied, false);
   assertEquals(stale.continueAt, null);
@@ -524,7 +529,7 @@ Deno.test("a stale sweep response is discarded", () => {
     finishLoad(explorer, p, newer, page(0, tables(0, 200), 200, 300)).applied,
   );
   // Collapsing mid-sweep retires it and leaves the node stale.
-  const third = startLoad(explorer, p, 200, { refresh: true })!;
+  const third = startLoad(explorer, p, 200, { refresh: true, follow: true })!;
   collapse(p);
   assertEquals(
     finishLoad(explorer, p, third, page(200, tables(200, 300))).applied,
@@ -536,7 +541,7 @@ Deno.test("a stale sweep response is discarded", () => {
 
 Deno.test("retrying a refresh whose first page failed sweeps the loaded range again", () => {
   const { explorer, p } = loadedParent();
-  const failed = startLoad(explorer, p, 0, { refresh: true })!;
+  const failed = startLoad(explorer, p, 0, { refresh: true, follow: true })!;
   assert(failLoad(explorer, p, failed, "timeout"));
   assertEquals(p.failedOffset, 0);
   // The Retry button asks for the failed offset without any options.
@@ -564,7 +569,7 @@ Deno.test("retrying a refresh whose first page failed sweeps the loaded range ag
 
 Deno.test("retrying a sweep page that failed halfway resumes at that page", () => {
   const { explorer, p } = loadedParent();
-  const first = startLoad(explorer, p, 0, { refresh: true })!;
+  const first = startLoad(explorer, p, 0, { refresh: true, follow: true })!;
   finishLoad(explorer, p, first, page(0, tables(0, 200), 200, 300));
   const second = startLoad(explorer, p, 200)!;
   assert(failLoad(explorer, p, second, "timeout"));
@@ -596,7 +601,7 @@ function startRefresh(explorer: Any) {
   const { targets } = refreshAll(explorer);
   return targets.map((node: Any) => ({
     node,
-    token: startLoad(explorer, node, 0, { refresh: true }),
+    token: startLoad(explorer, node, 0, { refresh: true, follow: true }),
   }));
 }
 
@@ -684,7 +689,10 @@ Deno.test("a refresh with expanded children completes only when every node is do
   );
   assertEquals(follow, [parent]);
   assert(!refreshDue(explorer), "The child's refresh has yet to finish.");
-  const parentRun = startLoad(explorer, parent, 0, { refresh: true });
+  const parentRun = startLoad(explorer, parent, 0, {
+    refresh: true,
+    follow: true,
+  });
   assert(parentRun && !parent.awaiting);
   finishLoad(explorer, parent, parentRun, page(0, [entry("x")]));
   assert(refreshDue(explorer));
@@ -745,7 +753,7 @@ Deno.test("a failure keeps the notice that arrived during the sweep", () => {
     page(0, [entry("p", { has_children: true })]),
   );
   assertEquals(follow, [parent]);
-  const child = startLoad(explorer, parent, 0, { refresh: true });
+  const child = startLoad(explorer, parent, 0, { refresh: true, follow: true });
   assert(failLoad(explorer, parent, child, "boom"));
   assert(explorer.dirty, "The failure does not erase the new notice.");
   assert(refreshDue(explorer), "The pending notice asks for another refresh.");
@@ -776,7 +784,7 @@ const checkedPage = (
 ) => ({ ...page(offset, children, next, total), token });
 
 function checkedLoad(explorer: Any, node: Any, offset: number, result: Any) {
-  const token = start(explorer, node, offset, { refresh: true });
+  const token = start(explorer, node, offset, { refresh: true, follow: true });
   assert(token && !token.stale, "The fetch should start.");
   return { params: token.params, ...finishLoad(explorer, node, token, result) };
 }
@@ -866,7 +874,7 @@ Deno.test("a checked sweep keeps the old tokens until it swaps in the fresh list
   checkedLoad(explorer, b, 0, checkedPage("b1", 0, [entry("leaf")]));
   const { targets } = refreshAll(explorer);
   assertEquals(targets, [root]);
-  const first = start(explorer, root, 0, { refresh: true });
+  const first = start(explorer, root, 0, { refresh: true, follow: true });
   assertEquals(first.params.want_token, true);
   const partial = finishLoad(
     explorer,
@@ -876,7 +884,7 @@ Deno.test("a checked sweep keeps the old tokens until it swaps in the fresh list
   );
   assertEquals(partial.continueAt, 1);
   assertEquals(root.pageTokens.get("b"), "old2");
-  const second = start(explorer, root, 1, { refresh: true });
+  const second = start(explorer, root, 1, { refresh: true, follow: true });
   assertEquals(second.params.token, "new1");
   const done = finishLoad(
     explorer,
@@ -887,7 +895,7 @@ Deno.test("a checked sweep keeps the old tokens until it swaps in the fresh list
   assertEquals(done.follow, [b]);
   assertEquals(root.pageTokens.get("b"), "new2");
   assertEquals(
-    start(explorer, b, 0, { refresh: true }).params.token,
+    start(explorer, b, 0, { refresh: true, follow: true }).params.token,
     "new2",
   );
 });
@@ -940,7 +948,7 @@ Deno.test("a failed or collapsed parent releases the nodes waiting for it", () =
   expand(explorer, x);
   checkedLoad(explorer, x, 0, checkedPage("x1", 0, [entry("leaf")]));
   refreshAll(explorer);
-  const rootRun = start(explorer, root, 0, { refresh: true });
+  const rootRun = start(explorer, root, 0, { refresh: true, follow: true });
   assert(failLoad(explorer, root, rootRun, "boom"));
   assert(!a.awaiting && !x.awaiting && a.stale && x.stale);
   assert(!isFetching(explorer));
@@ -965,7 +973,7 @@ Deno.test("only one automatic refresh answers stale responses at a time", () => 
   const root = explorer.root;
   assert(beginStaleRecovery(explorer));
   refreshAll(explorer);
-  const run = start(explorer, root, 0, { refresh: true });
+  const run = start(explorer, root, 0, { refresh: true, follow: true });
   // Another stale answer while that refresh runs is not recovered again.
   assert(!beginStaleRecovery(explorer));
   assertEquals(explorer.recovery, "exhausted");
@@ -973,7 +981,7 @@ Deno.test("only one automatic refresh answers stale responses at a time", () => 
   // Once nothing is in flight, a later stale answer may refresh again.
   assertEquals(explorer.recovery, "idle");
   assert(beginStaleRecovery(explorer));
-  const again = start(explorer, root, 0, { refresh: true });
+  const again = start(explorer, root, 0, { refresh: true, follow: true });
   failLoad(explorer, root, again, "boom");
   assertEquals(explorer.recovery, "idle");
 });
@@ -1004,7 +1012,7 @@ Deno.test("a first fetch retired by a refresh runs again with the fresh listing"
   assert(expand(explorer, a));
   const aDone = checkedLoad(explorer, a, 0, checkedPage("a2", 0, [dir("b")]));
   assertEquals(aDone.follow, [b]);
-  assertEquals(start(explorer, b, 0).params.token, "a2");
+  assertEquals(start(explorer, b, 0, { follow: true }).params.token, "a2");
 });
 
 Deno.test("folding the last node of a recovery ends the recovery", () => {
@@ -1026,8 +1034,8 @@ Deno.test("folding the last node of a recovery ends the recovery", () => {
     checkedPage("t2", 0, [dir("a"), dir("b")]),
   );
   assertEquals(done.follow, [a, b]);
-  start(explorer, a, 0, { refresh: true });
-  start(explorer, b, 0, { refresh: true });
+  start(explorer, a, 0, { refresh: true, follow: true });
+  start(explorer, b, 0, { refresh: true, follow: true });
   // A sibling is still in flight, so the recovery goes on.
   collapse(a, explorer);
   assertEquals(explorer.recovery, "running");
@@ -1042,7 +1050,7 @@ Deno.test("a node expanded while its parent is read again waits for it", () => {
   checkedLoad(explorer, root, 0, checkedPage("t1", 0, [dir("a")]));
   const a = nodeFor(explorer, ["a"]);
   refreshAll(explorer);
-  const run = start(explorer, root, 0, { refresh: true });
+  const run = start(explorer, root, 0, { refresh: true, follow: true });
   assert(!expand(explorer, a), "The old token is not used.");
   assert(a.awaiting && isFetching(explorer));
   const done = finishLoad(
@@ -1052,11 +1060,14 @@ Deno.test("a node expanded while its parent is read again waits for it", () => {
     checkedPage("t2", 0, [dir("a")]),
   );
   assertEquals(done.follow, [a]);
-  assertEquals(start(explorer, a, 0, { refresh: true }).params.token, "t2");
+  assertEquals(
+    start(explorer, a, 0, { refresh: true, follow: true }).params.token,
+    "t2",
+  );
   // When the parent fails instead, the node is fetched after a retry.
   refreshAll(explorer);
   collapse(a, explorer);
-  const failing = start(explorer, root, 0, { refresh: true });
+  const failing = start(explorer, root, 0, { refresh: true, follow: true });
   assert(!expand(explorer, a));
   failLoad(explorer, root, failing, "boom");
   assert(!a.awaiting && a.stale && !isFetching(explorer));
@@ -1067,4 +1078,147 @@ Deno.test("a node expanded while its parent is read again waits for it", () => {
     checkedPage("t3", 0, [dir("a")]),
   );
   assertEquals(retried.follow, [a]);
+});
+
+Deno.test("a retry cannot fetch a node that waits for its parent", () => {
+  const explorer = createExplorer({ checked: true });
+  const root = explorer.root;
+  checkedLoad(explorer, root, 0, checkedPage("t1", 0, [dir("a")]));
+  const a = nodeFor(explorer, ["a"]);
+  expand(explorer, a);
+  // The first page of a failed, so it shows a Retry.
+  const failed = start(explorer, a, 0);
+  failLoad(explorer, a, failed, "boom");
+  assertEquals(a.failedOffset, 0);
+  refreshAll(explorer);
+  assert(a.awaiting);
+  const generation = a.generation;
+  // Neither an ordinary retry nor a refresh request is sent for it.
+  assertEquals(start(explorer, a, 0), null);
+  assertEquals(start(explorer, a, 0, { refresh: true }), null);
+  a.nextOffset = 5;
+  assertEquals(start(explorer, a, 5, { follow: true }), null);
+  assertEquals(a.generation, generation);
+  assert(a.awaiting && !a.loading && a.requestId === null);
+  // Only the follow-up of the parent's fresh listing fetches it.
+  const done = checkedLoad(explorer, root, 0, checkedPage("t2", 0, [dir("a")]));
+  assertEquals(done.follow, [a]);
+  assertEquals(start(explorer, a, 0, { follow: true }).params.token, "t2");
+});
+
+// A producer that keeps only the last `keep` checked pages it issued, the way
+// the R producer keeps a bounded number of them.
+function boundedProducer(keep: number) {
+  let serial = 0;
+  const kept: string[] = [];
+  const sent: Any[] = [];
+  return {
+    sent,
+    issue() {
+      const token = `p${++serial}`;
+      kept.push(token);
+      while (kept.length > keep) kept.shift();
+      return token;
+    },
+    accepts(params: Any) {
+      sent.push(params);
+      return params.token === undefined || kept.includes(params.token);
+    },
+  };
+}
+
+// Reads `node` with the producer: three pages of two entries at the root.
+function readPages(
+  explorer: Any,
+  producer: Any,
+  node: Any,
+  entries: Any[],
+  options: Any = {},
+) {
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const token = start(explorer, node, offset, options);
+    assert(token && !token.stale);
+    assert(producer.accepts(token.params), "The page should be accepted.");
+    const next: number | null = offset + 2 < entries.length ? offset + 2 : null;
+    const result = finishLoad(
+      explorer,
+      node,
+      token,
+      checkedPage(
+        producer.issue(),
+        offset,
+        entries.slice(offset, offset + 2),
+        next,
+        entries.length,
+      ),
+    );
+    offset = result.continueAt ?? (options.refresh ? null : next);
+  }
+}
+
+Deno.test("a restart lets an entry of an expired early page open again", () => {
+  const producer = boundedProducer(2);
+  const explorer = createExplorer({ checked: true });
+  const root = explorer.root;
+  const entries = ["a", "b", "c", "d", "e", "f"].map((id) => dir(id));
+  readPages(explorer, producer, root, entries);
+  // The first page has been pushed out by the next two.
+  assert(!producer.accepts(openParams(explorer, root, entries[0])));
+  // A refresh reads all three pages again and pushes it out again.
+  assert(beginStaleRecovery(explorer));
+  refreshAll(explorer);
+  readPages(explorer, producer, root, entries, { refresh: true });
+  assertEquals(explorer.recovery, "idle");
+  assert(!producer.accepts(openParams(explorer, root, entries[0])));
+  // A restart reads only the first page, whose token is then the newest.
+  const pending = start(explorer, root, 0, { refresh: true });
+  const before = producer.sent.length;
+  const { targets } = restartExplorer(explorer);
+  const fresh = explorer.root;
+  assert(fresh !== root);
+  assertEquals(targets, [fresh]);
+  // A late answer for the old root is dropped.
+  assert(
+    !finishLoad(explorer, root, pending, checkedPage("late", 0, [])).applied,
+  );
+  const first = start(explorer, fresh, 0);
+  assertEquals(first.params.want_token, true);
+  producer.accepts(first.params);
+  finishLoad(
+    explorer,
+    fresh,
+    first,
+    checkedPage(producer.issue(), 0, entries.slice(0, 2), 2, 6),
+  );
+  assertEquals(producer.sent.length, before + 1);
+  assertEquals(fresh.children.length, 2);
+  assert(producer.accepts(openParams(explorer, fresh, entries[0])));
+});
+
+Deno.test("an expansion that stays stale stops and is resolved by a restart", () => {
+  const producer = boundedProducer(2);
+  const explorer = createExplorer({ checked: true });
+  const entries = ["a", "b", "c", "d", "e", "f"].map((id) => dir(id));
+  readPages(explorer, producer, explorer.root, entries);
+  const a = nodeFor(explorer, ["a"]);
+  expand(explorer, a);
+  const expired = start(explorer, a, 0);
+  assert(!producer.accepts(expired.params));
+  // The stale answer starts one refresh, which expires the page again.
+  assert(beginStaleRecovery(explorer));
+  refreshAll(explorer);
+  assert(a.awaiting);
+  readPages(explorer, producer, explorer.root, entries, { refresh: true });
+  const again = start(explorer, a, 0, { follow: true });
+  assert(!producer.accepts(again.params));
+  // A second stale answer during that refresh is not recovered again.
+  assert(!beginStaleRecovery(explorer));
+  failLoad(explorer, a, again, "stale", { stale: true });
+  assert(a.errorStale && !isFetching(explorer));
+  restartExplorer(explorer);
+  readPages(explorer, producer, explorer.root, entries.slice(0, 2));
+  const b = nodeFor(explorer, ["a"]);
+  expand(explorer, b);
+  assert(producer.accepts(start(explorer, b, 0).params));
 });

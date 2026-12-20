@@ -215,8 +215,18 @@ answer (`unavailable` with `details.reason` `stale`) starts one refresh from the
 root. A stale `Open` is not sent again: the explorer says that the listing
 changed and leaves the next `Open` to the user. A stale `resources/children`
 answer during the refresh that a stale answer started is shown on the node with
-a `Refresh` button instead of being retried. A node expanded while its parent is
-read again waits for the parent's fresh listing.
+a `Restart listing` button instead of being retried. A node expanded while its
+parent is read again waits for the parent's fresh listing, and an earlier error
+on it offers no retry meanwhile.
+
+A producer may keep only a bounded number of checked pages; the R producer
+keeps 64. A refresh reads every loaded page and every expanded node again, so
+with a large listing it can expire the early pages again, and an item on them
+then stays stale however often the listing is refreshed. The stale notice of an
+`Open`, and the error of a stale node, therefore offer `Restart listing`. It
+forgets the listing, collapses every node, and reads only the first page of the
+root again, so the item can be opened or expanded as soon as it appears. Open
+views, the subscription, and the `Show hidden` setting are kept.
 
 UI state (expansion, loaded pages, paging) is kept per path, the list of node
 ids from the root, so a node that the producer lists under two parents has
