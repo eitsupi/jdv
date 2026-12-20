@@ -88,23 +88,31 @@ A view descriptor is sent as a notification:
 }\if{html}{\out{</div>}}
 
 The example omits schema entries for brevity. \code{view/open} is a producer-to-
-viewer notification with no request id. \code{kind} is \code{grid}; \code{access} is
-\code{snapshot} or \code{random}; and \code{encoding} is \code{jdv-json}. The \code{capabilities}
-object and any known capability fields may be omitted; an omitted object or
-field means \code{false}. A grid descriptor declares the operations it supports.
-Each column's \code{sortable} field constrains sorting, and \code{filterable}
-constrains value-based filter operators. Grid \code{children} is true if and only
-if at least one column has \code{drillable: true}. \code{refresh} tells the host that
-\code{view/refresh} is accepted.\tabular{ll}{
-   Descriptor field \tab Grid \cr
-   \code{view}, \code{generation}, \code{kind}, \code{access}, \code{encoding} \tab Required \cr
-   \code{capabilities} \tab Optional; missing flags are false \cr
-   \code{title}, \code{reason} \tab Optional \cr
-   \code{nrow}, \code{ncol}, \code{columns} \tab Required \cr
-   \code{collation} \tab Required for Snapshot and Random access \cr
-   \code{data} \tab Required for snapshot access; otherwise omitted \cr
+viewer notification with no request id. In a grid descriptor \code{kind} is
+\code{grid}; \code{access} is \code{snapshot} or \code{random}; and \code{encoding} is \code{jdv-json}. The
+\code{object} kind is described under Object views below, and the R producer
+extension adds the \code{tree} kind. The \code{capabilities} object and any known
+capability fields may be omitted; an omitted object or field means \code{false}. A
+grid descriptor declares the operations it supports. Each column's \code{sortable}
+field constrains sorting, and \code{filterable} constrains value-based filter
+operators. Grid \code{children} is true if and only if at least one column has
+\code{drillable: true}. \code{refresh} tells the host that \code{view/refresh} is accepted.\tabular{lll}{
+   Descriptor field \tab Grid \tab Object \cr
+   \code{view}, \code{generation}, \code{kind}, \code{access}, \code{encoding} \tab Required \tab Required \cr
+   \code{capabilities} \tab Optional; missing flags are false \tab Optional; missing flags are false \cr
+   \code{title}, \code{reason} \tab Optional \tab Optional \cr
+   \code{nrow}, \code{ncol}, \code{columns} \tab Required \tab Omitted \cr
+   \code{collation} \tab Required for Snapshot and Random access \tab Omitted \cr
+   \code{data} \tab Required for snapshot access; otherwise omitted \tab Omitted \cr
+   \code{representations} \tab Omitted \tab Required \cr
 }
 
+
+A host that is responsible for the lifecycle of a view and cannot display its
+descriptor, for example because it does not support its \code{kind} or \code{access},
+should close the view with \code{view/close} so that the producer releases it,
+when it can identify the view and its current generation and has no other way
+to show it.
 
 \code{view} is a non-empty string and \code{generation} is a positive safe integer that
 identifies the current build of that view. \code{collation} is exactly \code{"C"} or
@@ -137,8 +145,8 @@ non-negative integer \code{nrow}, \code{capabilities.seek: true}, and
 offset and report the complete row count. Sequential access uses \code{nrow: null}
 and is specified separately below. The protocol does not define \code{total_rows}.
 The descriptor's \code{encoding} field does not change the envelope's
-\code{encoding: "json"} setting. Snapshot access's \code{params.data} contains the full
-data payload as described under the Column payloads section below.
+\code{encoding: "json"} setting. For a snapshot grid, \code{params.data} contains the
+full data payload as described under the Column payloads section below.
 
 Tree descriptors and navigation are an R producer extension described below.
 
@@ -320,9 +328,128 @@ Later next requests return \code{stream_failed}. Ordinary encoder/allocation
 failures retain the carry and uncommitted offset for retry. Request
 cancellation and host timeout are separate from these producer failures.
 
+ Object views:
+
+An object view presents a value through one or more representations, for
+example a function as its source code. The same value may also be available
+as another view kind:
+
+\if{html}{\out{<div class="sourceCode json">}}\preformatted{\{
+  "method": "view/open",
+  "params": \{
+    "view": "v-3",
+    "generation": 1,
+    "title": "f",
+    "reason": "register",
+    "kind": "object",
+    "access": "snapshot",
+    "encoding": "jdv-json",
+    "representations": [
+      \{
+        "type": "jdv.source",
+        "media_type": "text/plain",
+        "data": "function(x) x + 1",
+        "metadata": \{ "language": "r" \}
+      \}
+    ]
+  \}
+\}
+}\if{html}{\out{</div>}}
+
+\code{kind} is \code{object} and \code{encoding} is \code{jdv-json}. The only \code{access} defined
+for object views is \code{snapshot}: the descriptor carries every representation
+of its generation, and no request is needed to display it. More access values
+may be defined later; a host does not treat an unknown value as \code{snapshot}.
+\code{capabilities} follows the common rules, so an omitted object or flag means
+\code{false}. Snapshot access does not decide whether a view can be rebuilt: an
+object view that declares \code{refresh: true} is rebuilt by \code{view/refresh} as
+described for that method, and the new generation's \code{view/open} replaces all
+representations. \code{view/close} and \code{view/closed} apply as for any view.
+\code{view/schema}, \code{grid/rows}, and \code{stream/next} are grid methods and return
+\code{unsupported} for an object view.
+
+\code{representations} is a non-empty array of objects with these fields:\tabular{llll}{
+   Field \tab Type \tab Required \tab Meaning \cr
+   \code{type} \tab string \tab Yes \tab What the representation shows. \cr
+   \code{media_type} \tab string \tab Yes \tab The format of \code{data}, as a media type without parameters. \cr
+   \code{data} \tab any \tab Yes \tab The content, in the JSON form that \code{media_type} defines. \cr
+   \code{metadata} \tab object \tab No \tab Additional information; unknown members are ignored. \cr
+}
+
+
+A \code{type} is 1 to 128 ASCII bytes made of two or more components separated by
+\code{.}; each component starts with a lowercase letter or digit followed by
+lowercase letters, digits, \verb{_}, or \code{-}. Types starting with \code{jdv.} are
+reserved for this specification, and a producer uses only the ones defined
+here. Other types are defined by producers, which should start them with a
+component that names their owner to avoid collisions. A consumer accepts a
+\code{jdv.} type it does not know, as it does any other unknown type. The types
+defined here are:\tabular{ll}{
+   \code{type} \tab Meaning \cr
+   \code{jdv.source} \tab Source code that defines or describes the value, such as the text of a function or a written expression. \cr
+   \code{jdv.text} \tab Text for reading, such as a description of the value or the output of the language's printing. \cr
+}
+
+
+\code{jdv.source} may be approximate or abridged. It is not guaranteed to run, to
+reconstruct the value, or to match a source file.
+
+\code{media_type} is a lowercase media type without parameters, such as
+\code{text/plain}. This version defines \code{text/plain}, whose \code{data} is a JSON
+string. Other media types and their \code{data} may be defined later; a consumer
+skips a representation whose media type it does not support and does not
+validate its \code{data}.
+
+These \code{metadata} members are defined for every type, and both are optional:\tabular{lll}{
+   Member \tab Type \tab Meaning \cr
+   \code{language} \tab string \tab The language of the content, as a display hint such as \code{r}, \code{python}, or \code{sql}. \cr
+   \code{truncated} \tab Boolean \tab Whether the producer cut the content short. Omitted means \code{false}. \cr
+}
+
+
+\code{language} is 1 to 64 ASCII bytes from \code{!} through \code{~}. Lowercase names are
+recommended, but a name is not invalid for being uppercase, and there is no
+registry of names. An unknown language does not prevent a \code{text/plain}
+representation from being displayed as plain text, and a language never makes
+a consumer display a media type it does not support. A language name is only
+a hint: it is not a command, a module to load, or markup. \code{truncated} is
+\code{true} when the producer removed part of the content, for any reason. A
+representation that is approximate by nature, such as a description that
+shows only the type of a value, is not truncated. A member of a known name
+with a value of another type makes the representation invalid.
+
+At least one representation has \code{media_type: "text/plain"}, so every consumer
+can display something. Two representations must not have the same \code{type} and
+\code{media_type}. Representations with the same \code{type} are alternative formats of
+the same content; representations with different types show different aspects
+of the value. The array is in the order the producer recommends, and a
+producer should place the alternatives of one type next to each other, best
+first. A host displays by default the first representation it can display. A
+host may let the user switch between aspects; it then offers, for each type,
+the first representation of that type it can display, so its default is the
+same. A plain text representation of any type, including an unknown type, can
+be displayed. All representation data and metadata are untrusted: a host
+displays plain text as text and never interprets it as markup or code to run.
+A descriptor that violates these rules is invalid; a host that nevertheless
+keeps the view shows that it cannot be displayed and lets the user close it.
+
+A producer may limit how much content it generates and mark what it cuts with
+\code{truncated}. This is separate from the limits on messages: the \code{view/open}
+notification, and the response of a request that opens the view, must each
+fit the negotiated message limits after JSON encoding. If either complete
+message cannot fit after the reductions the producer permits, the producer
+fails the open with \code{limit_exceeded} and sends no \code{view/open}. A failure to
+generate a representation for which the producer defines no fallback is
+\code{producer_error}, unless a more specific error such as \code{interrupted} applies.
+
+A producer sends object views only to a host that accepts them; see View
+kinds and displays under \code{hello}. The ways in which a producer generates the
+representations, and the values it opens as object views, are defined by
+producer extensions.
+
  Methods:\tabular{llll}{
    Method \tab Direction \tab Kind \tab Result \cr
-   \code{view/open} \tab Producer to viewer \tab Notification \tab Descriptor and, for snapshot access, all column payloads. \cr
+   \code{view/open} \tab Producer to viewer \tab Notification \tab Descriptor and, for snapshot access, all column payloads or representations. \cr
    \code{view/schema} \tab Host to producer \tab Request \tab Current dimensions and schema. \cr
    \code{stream/next} \tab Host to producer \tab Request \tab One forward-only Arrow IPC page and cursor metadata. \cr
    \code{grid/rows} \tab Host to producer \tab Request \tab One selected page from a random-access grid. \cr
@@ -479,6 +606,41 @@ any request or notification. Capabilities are fixed for the session when
 
 \code{hello} is the first producer message on a new connection. A disconnect
 closes the views associated with that connection.
+\subsection{View kinds and displays}{
+
+The \code{object} kind was added to protocol v1 after hosts that support only grid
+and producer extension kinds were deployed, and some of those hosts reject a
+descriptor of a kind they do not know. A producer therefore sends an \code{object}
+view only when it knows, before the connection starts, that the host accepts
+that kind. \code{hello} is sent without waiting for the host, so the host cannot
+announce this on the wire; how a host declares what it accepts is defined by
+each implementation (see the R producer extension and the reference host).
+Future view kinds follow the same rule. The common protocol does not require
+a particular set of view kinds; a producer may specify a minimum set in its
+extension.
+
+\code{view_kinds} is optional and, when present, is an array of distinct non-empty
+strings: the view kinds the producer may send in this session. A producer
+that includes it lists only kinds that both it and the host support. When it
+is omitted, the producer makes no statement, sends no \code{object} view, and the
+host keeps its previous expectations; it must not infer support for a
+particular extension kind from the omission. Unknown kind names are ignored.
+
+\code{displays} is optional and, when present, is an array of distinct non-empty
+strings. Each names a way the host can ask the producer to display a value,
+sent as the \code{display} parameter of \code{resources/open} or of a producer
+extension's open method. The meaning of each name is defined by the producer
+extension; this protocol treats it as an opaque token, and a host that does
+not know a name may show the name itself. A host sends only a name from this
+list, and sends none when the list is omitted. Omitting \code{display} from a
+request lets the producer choose. A listed name may still not apply to a
+particular value, in which case the request fails with \code{unsupported}.
+Declaring a display does not imply that the host or its user agreed to any
+work the display performs: a host never chooses a display on its own, and
+sends one only when the user selected it.
+
+\code{view_kinds} and \code{displays} are fixed for the session when \code{hello} is sent. A
+host that ignores them keeps the behavior it had before they were defined.
 
 \code{params.limits} is required and contains all six required limits, each a
 positive safe integer: \code{max_unacked_frames} and \code{max_unacked_bytes} bound the
@@ -487,6 +649,7 @@ acknowledgement; \code{queue_messages} and \code{queue_bytes} bound producer-sid
 pending work; \code{max_request_bytes} and \code{max_message_bytes} bound one request
 and one producer message. A host uses the smaller of each reported value and
 its own configured bound. Missing or invalid limits reject the handshake.
+}
 
  \code{wake} and \code{cancel}:
 
@@ -884,14 +1047,20 @@ revision or an object version.
 \}
 }\if{html}{\out{</div>}}
 
-\code{node} is a required node id. A producer extension may accept additional open
-options. The producer resolves the node and opens it as a new top-level view,
-sending its \code{view/open} notification with \code{reason: "resource"} before the
-response. The result is that view's \code{view/open.params} descriptor; as for
-\code{object/open}, a host registers the view from the notification, must not
-create or revive a view from the response, and uses the response only to find
-the view. If building the response fails, the producer closes the view and
-does not send its \code{view/open}.
+\code{node} is a required node id. \code{display} is optional and, when present, is one
+of the names the producer listed in \code{hello.params.displays}; see View kinds
+and displays. A host does not send it to a producer that did not list that
+name. A producer returns \code{invalid_request} for a name it does not define and
+\code{unsupported} for a name that does not apply to the node or to the session.
+Omitting it lets the producer choose how to open the node. A producer
+extension may accept additional open options. The producer resolves the node
+and opens it as a new top-level view, sending its \code{view/open} notification
+with \code{reason: "resource"} before the response. The result is that view's
+\code{view/open.params} descriptor; as for \code{object/open}, a host registers the
+view from the notification, must not create or revive a view from the
+response, and uses the response only to find the view. If building the
+response fails, the producer closes the view and does not send its
+\code{view/open}.
 
 The opened view is a top-level view and has no parent view. It follows the
 usual view lifecycle and descriptor capabilities, including the producer's
@@ -977,10 +1146,10 @@ whole session, so changing it later takes effect for the next session. A
 session without the capability omits the \code{capabilities} member and answers
 \code{resources/children} and \code{resources/open} with \code{unsupported}, without
 revealing any name or summary. The same rule applies to the built-in
-transport and to an embedded session started by \code{\link[=jdv_register]{jdv_register()}}. The tree is
-available as soon as the session exists, also before any view is open.
-\code{\link[=jdv_handle_request]{jdv_handle_request()}} does not accept \verb{resources/*} requests and returns
-\code{method_not_found}.
+transport and to an embedded session, whether it is started by
+\code{jdv_session_start()} or by \code{\link[=jdv_register]{jdv_register()}}. The tree is available as soon
+as the session exists, also before any view is open. \code{\link[=jdv_handle_request]{jdv_handle_request()}}
+does not accept \verb{resources/*} requests and returns \code{method_not_found}.
 
 The root lists the bindings of the global environment. Below a binding, the
 tree lists the slots of an S4 object (its attribute names other than \code{class}
@@ -1135,23 +1304,23 @@ on R 4.6.0: names, ids, \code{hidden}, paging, checked listings, and change
 notifications work on every supported R version, but nothing below a binding
 is listed before R 4.6.0 because its value cannot be read.
 
-\code{resources/open} accepts \code{node} and the optional \code{mode} and \code{collation} of
-\code{object/open}, with the same values and errors. It opens the current value of
-the node as a new top-level view with \code{reason: "resource"}. The view's
-\code{title} is the variable name written as an R symbol (backquoted when it is
-not syntactic), followed by the steps below it, such as \code{x$a}, \code{x[[2]]}, or
-\code{obj@slot}. It is a display name only and takes no title slot, so it never
-replaces another view, even one opened with \code{\link[=jdv_view]{jdv_view()}} under the same
-title, and opening the same variable again gives another view with the same
-title. The \code{view/open} notification is queued before the response, and the
-view is closed if the response cannot be built. Opening counts against
-\code{jdv.max_tables} like any other registration. From R 4.6.0 the view follows
-the binding as \code{\link[=jdv_view]{jdv_view()}} does: the descriptor carries \code{tracking}, refresh
-reads the current value, and a reassigned variable updates the view. A value
-that is a sequential stream, a node below a binding of the global
-environment, or an R version before 4.6.0, gives a view without tracking.
-Listing never closes a view, and opening may close the oldest view when
-\code{jdv.max_tables} is reached.
+\code{resources/open} accepts \code{node} and the optional \code{mode}, \code{collation}, and
+\code{display} of \code{object/open}, with the same values and errors. It opens the
+current value of the node as a new top-level view with \code{reason: "resource"}.
+The view's \code{title} is the variable name written as an R symbol (backquoted
+when it is not syntactic), followed by the steps below it, such as \code{x$a},
+\code{x[[2]]}, or \code{obj@slot}. It is a display name only and takes no title slot,
+so it never replaces another view, even one opened with \code{\link[=jdv_view]{jdv_view()}} under
+the same title, and opening the same variable again gives another view with
+the same title. The \code{view/open} notification is queued before the response,
+and the view is closed if the response cannot be built. Opening counts
+against \code{jdv.max_tables} like any other registration. From R 4.6.0 the view
+follows the binding as \code{\link[=jdv_view]{jdv_view()}} does: the descriptor carries \code{tracking},
+refresh reads the current value, and a reassigned variable updates the view.
+A value that is a sequential stream, a node below a binding of the global
+environment, an object view, or an R version before 4.6.0, gives a view
+without tracking. Listing never closes a view, and opening may close the
+oldest view when \code{jdv.max_tables} is reached.
 
 A children page that does not fit \code{jdv.max_message_bytes} is shortened to
 fewer children, with \code{next_offset} pointing at the first child left out. A
@@ -1295,15 +1464,18 @@ request.
 
  \code{object/open}:
 
-Parameters are \code{view}, \code{generation}, a non-empty \code{path}, and optional \code{mode}
-and \code{collation}. \code{mode} must be exactly \code{"auto"}, \code{"snapshot"}, or \code{"paged"};
-when omitted, it defaults to \code{"auto"}. \code{collation} must be exactly \code{"C"} or
-\code{"locale"}; when omitted, it uses the same \code{getOption("jdv.collation", "C")}
-default as \code{\link[=jdv_register]{jdv_register()}}. These options apply when the selected value
-opens as a grid and do not inherit from the parent view. If the selected
-value opens as a tree, valid \code{mode} and \code{collation} values are ignored.
-Invalid values, including explicit \code{null}, return \code{invalid_request}.
-\code{object/children} does not accept these options.
+Parameters are \code{view}, \code{generation}, a non-empty \code{path}, and optional \code{mode},
+\code{collation}, and \code{display}. \code{display} takes the names described under Object
+views and displays, with the same rules as for \code{resources/open}: a host sends
+only a name listed in \code{hello.params.displays}. \code{mode} must be exactly
+\code{"auto"}, \code{"snapshot"}, or \code{"paged"}; when omitted, it defaults to \code{"auto"}.
+\code{collation} must be exactly \code{"C"} or \code{"locale"}; when omitted, it uses the
+same \code{getOption("jdv.collation", "C")} default as \code{\link[=jdv_register]{jdv_register()}}. These
+options apply when the selected value opens as a grid and do not inherit from
+the parent view. If the selected value opens as a tree or an object view,
+valid \code{mode} and \code{collation} values are ignored. Invalid values, including
+explicit \code{null}, return \code{invalid_request}. \code{display} does not inherit from
+the parent view either. \code{object/children} does not accept these options.
 
 On a tree view, every path step uses the \code{type} discriminant from the table
 above. On a grid view, the first step must select a drillable cell:
@@ -1336,9 +1508,10 @@ of \link[=jdv_query_spec]{query specification}. Snapshot views retain the R
 source only when a drillable column needs subsequent cell capture. Retained
 source references are released when the view closes.
 
-\code{object/open} resolves the selected value once, holding that captured value
-in the new view. A path that cannot be resolved returns \code{unavailable};
-malformed paths return \code{invalid_request}, missing views return
+\code{object/open} resolves the selected value once and builds the child view from
+that captured value; an object view keeps only its representations and view
+metadata after they are generated. A path that cannot be resolved returns
+\code{unavailable}; malformed paths return \code{invalid_request}, missing views return
 \code{view_not_found}, and old generations return \code{stale_generation}. The result
 is the child's \code{view/open.params} descriptor, but the child is registered by
 the \code{view/open} notification that precedes the response (see the Notification
@@ -1360,10 +1533,10 @@ display label only: it is not guaranteed to be valid R, a host must not
 evaluate it, and it does not identify the view or take a title slot. A tree
 child starts a new root with an empty path; the descriptor may identify its
 parent with \code{parent}. The limit is 32 live descendant views total per root,
-counting nested tree and grid views across all levels. Closing a child
-releases its slot for a later child view. Closing, replacing, or evicting a
-parent closes its descendants; each cascaded child emits \code{view/closed} with
-\code{reason: "parent_closed"}.
+counting nested tree, grid, and object views across all levels. Closing a
+child releases its slot for a later child view. Closing, replacing, or
+evicting a parent closes its descendants; each cascaded child emits
+\code{view/closed} with \code{reason: "parent_closed"}.
 
 The browser uses the same child-view navigation for tree and grid parents.
 Opening controls appear only in drillable cells and use the displayed row's
@@ -1533,6 +1706,140 @@ notification for a child closed by its parent includes
 \code{reason: "parent_closed"}; the explicitly closed root has no such reason.
 Replacing or evicting a parent has the same descendant-close effect.
 
+ Object views and displays:
+
+The R producer opens object views only in a session whose host declared that
+it accepts them before the session started (see Host view kinds under
+Registration API). In such a session, \code{hello} carries
+\verb{view_kinds: ["grid", "tree", "object"]} and
+\verb{displays: ["auto", "tree", "object"]}; \code{"print"} is added to \code{displays} when
+the producer supports it; otherwise a request for \code{"print"} returns
+\code{unsupported}. In any other session, \code{hello} omits both fields and no object
+view is sent.
+
+The \code{display} argument of \code{\link[=jdv_view]{jdv_view()}} and \code{\link[=jdv_register]{jdv_register()}}, and the
+\code{display} parameter of \code{resources/open} and \code{object/open}, take these names:\tabular{ll}{
+   \code{display} \tab Opens \cr
+   \code{"auto"} \tab The view chosen by the table below. This is the default, and omitting the parameter has the same effect. \cr
+   \code{"tree"} \tab A tree view. A value that opens as a grid, including a sequential one, returns \code{unsupported}. \cr
+   \code{"object"} \tab An object view with built-in representations, which dispatch no R method on the value and read no element of an ALTREP constant in its code. \cr
+   \code{"print"} \tab An object view with the output of \code{\link[=print]{print()}}, or of \code{\link[methods:show]{methods::show()}} for an S4 object, run once for this request. A sequential source returns \code{unsupported}. \cr
+}
+
+
+\code{"object"} and \code{"print"} differ in what they run. \code{"object"} builds the
+representations inside the producer: it reads the stored value and calls no
+\code{\link[=print]{print()}}, \code{\link[=format]{format()}}, or \code{\link[methods:show]{methods::show()}} method, and no other S3 or S4
+method defined for the value. \code{"print"} calls the value's printing method,
+which may run any code, such as a database query; it is run only when the
+user asks for it and never when listing, subscribing, tracking, refreshing,
+reconnecting, or redrawing. Neither guarantee covers the evaluation of the R
+expression passed to \code{\link[=jdv_view]{jdv_view()}} or \code{\link[=jdv_register]{jdv_register()}}.
+
+With \code{"auto"}, the grid adapters described under Registration API take
+precedence. For the other values, the producer applies the rules below; it
+does not choose a display merely because a value has a class or a printing
+method:\tabular{ll}{
+   Value \tab \code{"auto"} opens \cr
+   A value that opens as a grid, including a sequential one \tab A grid, as before. \cr
+   A closure, builtin, or special \tab An object view. \cr
+   A symbol, a call without a class attribute, or a formula (a call whose class attribute is exactly \code{"formula"}) \tab An object view. \cr
+   A quosure or an expression vector \tab A tree view. \cr
+   An external pointer, weak reference, or byte code object with no class attribute and no applicable grid adapter \tab An object view. \cr
+   Any other value, such as a call of another class, an \code{lm} or \code{htest} object, an R6 object, or an S4 object \tab A tree view, as before. \cr
+}
+
+
+A call is classified by its class attribute before its type, so a quosure,
+whose class includes \code{formula}, is not taken for a formula. When the host
+does not accept object views, \code{"auto"} opens what it opened before this
+extension, and \code{"object"} and \code{"print"} return \code{unsupported}.
+
+For a supported explicit \code{"print"} request, the producer returns the
+captured output as \code{jdv.text}. The built-in representations are:\tabular{ll}{
+   Value \tab Representation \cr
+   A closure \tab \code{jdv.source} from the source reference kept in memory with the function, or else from \code{\link[=deparse]{deparse()}}. \cr
+   A builtin or special \tab \code{jdv.text} naming the primitive, such as \code{.Primitive("sum")}, so that it does not look like R source. \cr
+   A symbol, call, formula, or expression \tab \code{jdv.source} from \code{\link[=deparse]{deparse()}}, without evaluating it. \cr
+   A quosure \tab \code{jdv.source} of its expression, then \code{jdv.text} stating that its environment is not shown. \cr
+   Any other value \tab \code{jdv.text} describing its type. \cr
+}
+
+
+\code{jdv.source} has \code{metadata.language} set to \code{"r"}. A source reference is used
+only when its lines are held in memory; the producer never reads a source
+file. Before calling \code{\link[=deparse]{deparse()}}, the producer inspects what it would print,
+without following environments or forcing promises. When the code holds a
+constant whose data an ALTREP class computes (reading it would run that
+class's code), or it cannot be inspected safely or within the producer's
+internal bounds, the code is not deparsed: the representation is one
+\code{jdv.text} describing the type of the value and why its code is not shown.
+These bounds are not part of the protocol. Code written in source does not
+hold such constants: a range such as \code{1:10} is a call there, not a value. The
+description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the
+class attribute, stored length, and \code{dim} attribute only when they can be
+read without calling a method and with bounded work; otherwise it gives the
+type alone. A stored length is not a row count or the number of rows left in
+a stream. For an explicit \code{"object"} display, the producer inspects the
+original value without calling a source adapter, and does not create,
+advance, take ownership of, or close a stream.
+
+The text of all representations together is limited to 1 MiB of UTF-8, and
+the \code{view/open} notification and the response of \code{resources/open} or
+\code{object/open} are each limited to 2 MiB or \code{jdv.max_message_bytes} after JSON
+encoding, whichever is smaller. JSON escaping can make the encoded text
+larger than its source: a single control byte can expand to six bytes. Both
+messages carry the same representations. Content that does not fit is cut at
+a complete UTF-8 character, at the nearest line break when one is close, and
+marked with \code{truncated: true}; optional representations of lower priority are
+removed before the required plain text one is cut. Fitting the encoded
+messages reuses the text already generated and never runs \code{\link[=print]{print()}} or
+\code{\link[methods:show]{methods::show()}} again. Each representation is converted to UTF-8 when it is
+generated, before it is measured or cut; text that cannot be converted is
+replaced by the description of the type. These limits bound the result, not
+the memory or time used while generating it; the inspection before
+\code{\link[=deparse]{deparse()}} keeps that work roughly in line with its bounds without bounding
+it exactly. An empty representation is valid; if non-empty content would be
+cut to nothing, the open fails with \code{limit_exceeded}.
+
+The producer decides which view to open before it generates anything, then
+generates the representations, validates them, and only then registers the
+view and queues its \code{view/open}. A failure at any step registers nothing and
+sends no \code{view/open}. When a built-in representation cannot be generated
+safely, the producer replaces the representations of that value with the
+single description of its type; for a quosure, this replaces both. A failure
+of \code{\link[=print]{print()}} or \code{\link[methods:show]{methods::show()}} is \code{producer_error}, and the producer does
+not fall back to another display.
+
+The R producer's object views have \code{access: "snapshot"}, declare neither
+\code{refresh} nor \code{track}, and carry no \code{tracking}; \code{view/refresh} and
+\code{view/track} return \code{unsupported}. An object view cannot be the parent of
+\code{object/children} or \code{object/open}, which return \code{unsupported} for it, but
+\code{object/open} can open an object view as a child. An object view descriptor
+may include \code{type}, from \code{\link[=typeof]{typeof()}}, and \code{class}, from the stored class
+attribute when it can be read safely with bounded work; it omits \code{class}
+otherwise. Neither field is needed to display the view. After the
+representations are generated, the view retains only them and its view
+metadata, not the value.
+
+\code{\link[=jdv_view]{jdv_view()}} follows a variable by default. When the view it opens is an
+object view, it opens without following the variable if \code{track} was not given
+or is \code{FALSE}, and fails before generating anything if \code{track = TRUE} was
+given explicitly, including when a wrapper function passes it on.
+\code{\link[=jdv_register]{jdv_register()}} fails in the same way when \code{binding} is not \code{NULL}. The
+error names the conflicting arguments and suggests \code{display = "tree"} when
+the variable must be followed and the value can be shown as a tree, or
+\code{display = "auto"} for a value that opens as a trackable grid. Selecting an
+object view automatically neither emits nor consumes the warning that a
+variable cannot be followed. \code{resources/open} opens an object view without
+following the variable. Refresh and tracked updates keep the existing grid
+and tree selection rules, so their kind may change between grid and tree, but
+never to an object view: only a new open selects an object view
+automatically.
+
+Registry-free handles (\code{\link[=jdv_handle]{jdv_handle()}}) do not open object views; they keep
+choosing between grid and tree as before, whatever the session accepts.
+
  R-specific descriptor and runtime details:
 
 The R producer adds \code{class} and \code{type} to tree descriptors. \code{class} is a
@@ -1663,36 +1970,46 @@ report its failure.
   x,
   title = NULL,
   mode = c("auto", "snapshot", "paged"),
-  collation = NULL
+  collation = NULL,
+  binding = NULL,
+  display = c("auto", "tree", "object", "print")
 )
+
+jdv_session_start(host = NULL)
 
 jdv_rpc(request = NULL)
 
 jdv_view(x, title = NULL, mode = c("auto", "snapshot", "paged"),
-  collation = NULL)
+  collation = NULL, track = TRUE,
+  display = c("auto", "tree", "object", "print"))
+
+jdv_connect(address = NULL, host = NULL)
 
 jdv_close(id = NULL)
 }\if{html}{\out{</div>}}
 
-\code{x} may be a data frame, matrix, or another R object. Data frames and
-matrices register as grid views. Arrow Table, RecordBatch, RecordBatchReader,
-and Dataset objects, Arrow dplyr queries, \code{nanoarrow_array_stream} pointers,
-and Polars DataFrame, Series, and LazyFrame objects register as forward-only
-Arrow grid views. A Polars Series is shown as a one-column table. Lazy
-sources (Arrow datasets and queries and Polars LazyFrames) start running
-their query when they are registered; classifying them for a view does not
-run it. A LazyFrame runs on the Polars streaming engine and preserves the
-query's output order where the query defines one. Arrow objects and Polars
-objects export their stream through the arrow and polars packages without
-nanoarrow. Polars objects are exported with the oldest Polars compatibility
-level. \code{nanoarrow_array_stream} pointers use the optional nanoarrow producer
-adapter. When the package an adapter needs is unavailable, or the installed
-polars cannot export a stream, registration fails with the \code{unsupported}
-error code and names that package. Their \code{mode} and \code{collation} arguments do
-not change sequential access. Other objects use the tree view by default.
-\code{\link[=jdv_register]{jdv_register()}} returns \code{list(id, generation)} and does not open a socket.
-Its \code{view/open} message, and every other notification, is queued; see the
-Notification delivery section.
+\code{x} may be a data frame, matrix, or another R object. With
+\code{display = "auto"}, data frames and matrices register as grid views, and the
+following adapter and query rules apply when a value opens as a sequential
+grid. Arrow Table, RecordBatch, RecordBatchReader, and Dataset objects, Arrow
+dplyr queries, \code{nanoarrow_array_stream} pointers, and Polars DataFrame,
+Series, and LazyFrame objects register as forward-only Arrow grid views. A
+Polars Series is shown as a one-column table. Lazy sources (Arrow datasets
+and queries and Polars LazyFrames) start running their query when they are
+registered; classifying them for a view does not run it. A LazyFrame runs on
+the Polars streaming engine and preserves the query's output order where the
+query defines one. Arrow objects and Polars objects export their stream
+through the arrow and polars packages without nanoarrow. Polars objects are
+exported with the oldest Polars compatibility level. \code{nanoarrow_array_stream}
+pointers use the optional nanoarrow producer adapter. When the package an
+adapter needs is unavailable, or the installed polars cannot export a stream,
+registration fails with the \code{unsupported} error code and names that package.
+Their \code{mode} and \code{collation} arguments do not change sequential access. Other
+objects use the tree view by default, or an object view as described under
+Object views and displays; \code{display} selects another view. \code{\link[=jdv_register]{jdv_register()}}
+returns \code{list(id, generation)} and does not open a socket. Its \code{view/open}
+message, and every other notification, is queued; see the Notification
+delivery section.
 
 \code{\link[=jdv_view]{jdv_view()}} registers the view, opens the local connection on first use
 (unless \code{\link[=jdv_connect]{jdv_connect()}} already did), sends \code{hello} on a new connection, then
@@ -1710,17 +2027,57 @@ This recovery path bypasses the normal event gate and is non-reentrant.
 Passing a JSON string to \code{\link[=jdv_rpc]{jdv_rpc()}} remains a synchronous,
 transport-independent embedding call.
 
-The address is selected from \code{options(jdv.address = ...)}, then \code{JDV_ADDRESS},
-then \code{discovery.json} under the user cache directory. On Linux and other Unix
-systems, the directory is \verb{$XDG_CACHE_HOME/jdv} or \verb{~/.cache/jdv}; on macOS it
-is \verb{~/Library/Caches/jdv}; on Windows it is \verb{\%LOCALAPPDATA\%/jdv} or
+Unless an address is given to \code{\link[=jdv_connect]{jdv_connect()}}, it is selected from
+\code{options(jdv.address = ...)}, then \code{JDV_ADDRESS}, then \code{discovery.json} under
+the user cache directory. On Linux and other Unix systems, the directory is
+\verb{$XDG_CACHE_HOME/jdv} or \verb{~/.cache/jdv}; on macOS it is
+\verb{~/Library/Caches/jdv}; on Windows it is \verb{\%LOCALAPPDATA\%/jdv} or
 \verb{\%USERPROFILE\%/AppData/Local/jdv}. The discovery file is at most 64 KiB and
-contains a string field named \code{socketPath}. Unix-domain socket paths may be raw
-absolute paths or \verb{unix:///absolute/path}; Windows named-pipe addresses use
-\verb{npipe:////./pipe/NAME}. A \verb{tcp://localhost:port}, \verb{tcp://127.0.0.1:port}, or
-\verb{tcp://[::1]:port} address is accepted only when explicitly configured. TCP has
-no authentication, and named-pipe ACLs are not hardened. Windows named pipes
-must use byte-type mode; message-type pipes are unsupported.
+contains a string field named \code{socketPath}. Unix-domain socket paths may be
+raw absolute paths or \verb{unix:///absolute/path}; Windows named-pipe addresses
+use \verb{npipe:////./pipe/NAME}. A \verb{tcp://localhost:port},
+\verb{tcp://127.0.0.1:port}, or \verb{tcp://[::1]:port} address is also accepted,
+including from the discovery file. TCP has no authentication, and named-pipe
+ACLs are not hardened. Windows named pipes must use byte-type mode;
+message-type pipes are unsupported.
+\subsection{Host view kinds}{
+
+A host declares the view kinds it accepts together with the address the
+producer connects to, so that the declaration is fixed before \code{hello} and the
+first \code{view/open} are sent:
+\itemize{
+\item The discovery file may contain a \code{host} object with a \code{view_kinds} array of
+strings, written in the same record as \code{socketPath}, for example
+\verb{\{"socketPath": "...", "host": \{"view_kinds": ["grid", "tree", "object"]\}\}}. The producer uses it only when it selected the address from
+that file. When that address is a TCP address, the producer still connects
+to it but ignores the whole \code{host} object, including for the check of
+required kinds below, because another host may later listen on the same
+port. The reference host generates a fresh Unix-domain socket or named-pipe
+name for each instance.
+\item \code{\link[=jdv_connect]{jdv_connect()}} accepts \code{host}, a named list such as
+\code{list(view_kinds = c("grid", "tree", "object"))}, together with an
+explicit \code{address}, which may be a TCP address. \code{host} without an
+\code{address} is an error.
+\item An embedding host calls \code{jdv_session_start()} with \code{host} before it
+registers any view. The call starts the session and queues \code{hello} once,
+before any \code{view/open}; later \code{\link[=jdv_register]{jdv_register()}} calls use that session.
+Without it, the session starts with the first registration, as before,
+and accepts no object view.
+}
+
+An address taken from \code{options(jdv.address)} or \code{JDV_ADDRESS}, or given to
+\code{\link[=jdv_connect]{jdv_connect()}} without \code{host}, carries no declaration, and the producer does
+not combine it with a declaration in the discovery file. A declaration lists
+every kind the host accepts. Unknown kind names are ignored. A missing or
+malformed declaration in the discovery file enables no additional kind. A
+well-formed declaration, explicit or taken from a discovery record that is
+not a TCP address, that omits \code{grid} or \code{tree} is incompatible with this
+producer, and connecting or starting the session fails before \code{hello} is
+sent. The declaration holds for one session; it cannot be changed after the
+session starts, and it is cleared when the session fails to start,
+disconnects, or ends, and when the package is reloaded. A declaration states
+what the host can display; it does not mean that the user agreed to run
+\code{\link[=print]{print()}}.
 
 Host support depends on the R front end's event loop and interrupt behavior.
 Rgui, RStudio, R.app, Esc/Ctrl-C delivery, and true top-level behavior must
@@ -1784,6 +2141,7 @@ checks actual source string lengths and generated channel sizes. A sampled
 estimate can therefore miss a large value, in which case automatic mode
 discards the incomplete Snapshot attempt and registers a Paged holder. Forced
 Snapshot mode returns \code{limit_exceeded} instead.
+}
 
  Binding tracking and \code{view/update_failed}:
 
@@ -1914,11 +2272,12 @@ of that queue, reported by the \code{owner} field of \code{\link[=jdv_connection
 \item \code{"transport"}: the built-in connection, whenever one is open. The
 transport sends the queue itself, before the response of the request being
 handled, so a notification always precedes the response that caused it.
-\item \code{"embedded"}: a session started by \code{\link[=jdv_register]{jdv_register()}} when no connection
-exists. \code{hello} is queued before the first \code{view/open}. The host takes the
-queue with \code{\link[=jdv_notifications]{jdv_notifications()}}, which returns the JSON messages in order.
-The session remains after its last view closes so the final \code{view/closed}
-can be taken, and ends with \code{\link[=jdv_disconnect]{jdv_disconnect()}}.
+\item \code{"embedded"}: a session started explicitly by \code{jdv_session_start()}, or
+implicitly by the first \code{\link[=jdv_register]{jdv_register()}} when no connection exists. \code{hello}
+is queued once when the session starts, before any \code{view/open}. The host
+takes the queue with \code{\link[=jdv_notifications]{jdv_notifications()}}, which returns the JSON messages
+in order. The session remains after its last view closes so the final
+\code{view/closed} can be taken, and ends with \code{\link[=jdv_disconnect]{jdv_disconnect()}}.
 }
 
 Ownership never moves implicitly: \code{\link[=jdv_connect]{jdv_connect()}} and \code{\link[=jdv_view]{jdv_view()}} fail while
@@ -2041,6 +2400,40 @@ R evaluation, condition handling, and interrupt state use installed public R
 APIs. The POSIX input handler uses the installed \code{R_ext/eventloop.h} external
 interface, which is not a stable API. No GPL R source or later implementation
 is copied.
+}
+
+\section{Reference host}{
+ View kinds and browser connections:
+
+The reference host writes \code{host.view_kinds} in its discovery file, in the
+same record as \code{socketPath} (see Host view kinds under the R producer
+extension's Registration API), listing the kinds its browser viewer displays:
+\code{grid}, \code{tree}, and \code{object}.
+
+A browser declares the view kinds it displays when it opens the WebSocket
+connection. The host accepts a browser only if the declaration includes every
+kind the host may deliver, not only the kinds of the views open at the time,
+because a view opened later must not reach a browser that cannot show it. A
+browser whose declaration is missing, malformed, or incomplete, such as a
+page loaded from an older host, receives an error asking it to reload the
+page, and the connection is closed before \code{welcome}; it is not attached and
+its requests are not forwarded. The Origin and token checks are applied first
+as before. The host keeps the views of a producer while no browser is
+attached, and a browser that attaches later receives them in \code{welcome}.
+Producers do not wait for a browser. This check is between the host and its
+browsers and does not change the producer protocol.
+}
+
+\section{Browser viewer}{
+ Object views:
+
+The viewer shows the first representation it can display, following the order
+rules under Common protocol: Object views, and lets the user switch to the
+other types it can display. Plain text is inserted as DOM text, never as
+HTML, in a monospaced block that keeps line breaks. \code{metadata.language} is
+shown as a label only. A truncated representation is marked as cut short. A
+descriptor that violates the rules shows an error instead of content, and the
+view can still be closed.
 }
 
 \seealso{

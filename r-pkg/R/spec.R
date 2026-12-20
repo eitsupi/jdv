@@ -86,22 +86,30 @@
 #' ```
 #'
 #' The example omits schema entries for brevity. `view/open` is a producer-to-
-#' viewer notification with no request id. `kind` is `grid`; `access` is
-#' `snapshot` or `random`; and `encoding` is `jdv-json`. The `capabilities`
-#' object and any known capability fields may be omitted; an omitted object or
-#' field means `false`. A grid descriptor declares the operations it supports.
-#' Each column's `sortable` field constrains sorting, and `filterable`
-#' constrains value-based filter operators. Grid `children` is true if and only
-#' if at least one column has `drillable: true`. `refresh` tells the host that
-#' `view/refresh` is accepted.
-#' | Descriptor field                                                   | Grid                                      |
-#' | ------------------------------------------------------------------ | ----------------------------------------- |
-#' | `view`, `generation`, `kind`, `access`, `encoding`                | Required                                  |
-#' | `capabilities`                                                     | Optional; missing flags are false         |
-#' | `title`, `reason`                                                  | Optional                                  |
-#' | `nrow`, `ncol`, `columns`                                          | Required                                  |
-#' | `collation`                                                        | Required for Snapshot and Random access   |
-#' | `data`                                                             | Required for snapshot access; otherwise omitted |
+#' viewer notification with no request id. In a grid descriptor `kind` is
+#' `grid`; `access` is `snapshot` or `random`; and `encoding` is `jdv-json`. The
+#' `object` kind is described under Object views below, and the R producer
+#' extension adds the `tree` kind. The `capabilities` object and any known
+#' capability fields may be omitted; an omitted object or field means `false`. A
+#' grid descriptor declares the operations it supports. Each column's `sortable`
+#' field constrains sorting, and `filterable` constrains value-based filter
+#' operators. Grid `children` is true if and only if at least one column has
+#' `drillable: true`. `refresh` tells the host that `view/refresh` is accepted.
+#' | Descriptor field                                   | Grid                                            | Object             |
+#' | -------------------------------------------------- | ----------------------------------------------- | ------------------ |
+#' | `view`, `generation`, `kind`, `access`, `encoding` | Required                                        | Required           |
+#' | `capabilities`                                     | Optional; missing flags are false               | Optional; missing flags are false |
+#' | `title`, `reason`                                  | Optional                                        | Optional           |
+#' | `nrow`, `ncol`, `columns`                          | Required                                        | Omitted            |
+#' | `collation`                                        | Required for Snapshot and Random access         | Omitted            |
+#' | `data`                                             | Required for snapshot access; otherwise omitted | Omitted            |
+#' | `representations`                                  | Omitted                                         | Required           |
+#'
+#' A host that is responsible for the lifecycle of a view and cannot display its
+#' descriptor, for example because it does not support its `kind` or `access`,
+#' should close the view with `view/close` so that the producer releases it,
+#' when it can identify the view and its current generation and has no other way
+#' to show it.
 #'
 #' `view` is a non-empty string and `generation` is a positive safe integer that
 #' identifies the current build of that view. `collation` is exactly `"C"` or
@@ -134,8 +142,8 @@
 #' offset and report the complete row count. Sequential access uses `nrow: null`
 #' and is specified separately below. The protocol does not define `total_rows`.
 #' The descriptor's `encoding` field does not change the envelope's
-#' `encoding: "json"` setting. Snapshot access's `params.data` contains the full
-#' data payload as described under the Column payloads section below.
+#' `encoding: "json"` setting. For a snapshot grid, `params.data` contains the
+#' full data payload as described under the Column payloads section below.
 #'
 #' Tree descriptors and navigation are an R producer extension described below.
 #'
@@ -324,12 +332,134 @@
 #' failures retain the carry and uncommitted offset for retry. Request
 #' cancellation and host timeout are separate from these producer failures.
 #'
+#' @section Common protocol: Object views:
+#'
+#'
+#' An object view presents a value through one or more representations, for
+#' example a function as its source code. The same value may also be available
+#' as another view kind:
+#'
+#' ```json
+#' {
+#'   "method": "view/open",
+#'   "params": {
+#'     "view": "v-3",
+#'     "generation": 1,
+#'     "title": "f",
+#'     "reason": "register",
+#'     "kind": "object",
+#'     "access": "snapshot",
+#'     "encoding": "jdv-json",
+#'     "representations": [
+#'       {
+#'         "type": "jdv.source",
+#'         "media_type": "text/plain",
+#'         "data": "function(x) x + 1",
+#'         "metadata": { "language": "r" }
+#'       }
+#'     ]
+#'   }
+#' }
+#' ```
+#'
+#' `kind` is `object` and `encoding` is `jdv-json`. The only `access` defined
+#' for object views is `snapshot`: the descriptor carries every representation
+#' of its generation, and no request is needed to display it. More access values
+#' may be defined later; a host does not treat an unknown value as `snapshot`.
+#' `capabilities` follows the common rules, so an omitted object or flag means
+#' `false`. Snapshot access does not decide whether a view can be rebuilt: an
+#' object view that declares `refresh: true` is rebuilt by `view/refresh` as
+#' described for that method, and the new generation's `view/open` replaces all
+#' representations. `view/close` and `view/closed` apply as for any view.
+#' `view/schema`, `grid/rows`, and `stream/next` are grid methods and return
+#' `unsupported` for an object view.
+#'
+#' `representations` is a non-empty array of objects with these fields:
+#'
+#' | Field        | Type   | Required | Meaning                                                    |
+#' | ------------ | ------ | -------- | ---------------------------------------------------------- |
+#' | `type`       | string | Yes      | What the representation shows.                             |
+#' | `media_type` | string | Yes      | The format of `data`, as a media type without parameters.  |
+#' | `data`       | any    | Yes      | The content, in the JSON form that `media_type` defines.   |
+#' | `metadata`   | object | No       | Additional information; unknown members are ignored.       |
+#'
+#' A `type` is 1 to 128 ASCII bytes made of two or more components separated by
+#' `.`; each component starts with a lowercase letter or digit followed by
+#' lowercase letters, digits, `_`, or `-`. Types starting with `jdv.` are
+#' reserved for this specification, and a producer uses only the ones defined
+#' here. Other types are defined by producers, which should start them with a
+#' component that names their owner to avoid collisions. A consumer accepts a
+#' `jdv.` type it does not know, as it does any other unknown type. The types
+#' defined here are:
+#'
+#' | `type`       | Meaning                                                                                                 |
+#' | ------------ | ------------------------------------------------------------------------------------------------------- |
+#' | `jdv.source` | Source code that defines or describes the value, such as the text of a function or a written expression. |
+#' | `jdv.text`   | Text for reading, such as a description of the value or the output of the language's printing.         |
+#'
+#' `jdv.source` may be approximate or abridged. It is not guaranteed to run, to
+#' reconstruct the value, or to match a source file.
+#'
+#' `media_type` is a lowercase media type without parameters, such as
+#' `text/plain`. This version defines `text/plain`, whose `data` is a JSON
+#' string. Other media types and their `data` may be defined later; a consumer
+#' skips a representation whose media type it does not support and does not
+#' validate its `data`.
+#'
+#' These `metadata` members are defined for every type, and both are optional:
+#'
+#' | Member      | Type    | Meaning                                                                                       |
+#' | ----------- | ------- | --------------------------------------------------------------------------------------------- |
+#' | `language`  | string  | The language of the content, as a display hint such as `r`, `python`, or `sql`.              |
+#' | `truncated` | Boolean | Whether the producer cut the content short. Omitted means `false`.                           |
+#'
+#' `language` is 1 to 64 ASCII bytes from `!` through `~`. Lowercase names are
+#' recommended, but a name is not invalid for being uppercase, and there is no
+#' registry of names. An unknown language does not prevent a `text/plain`
+#' representation from being displayed as plain text, and a language never makes
+#' a consumer display a media type it does not support. A language name is only
+#' a hint: it is not a command, a module to load, or markup. `truncated` is
+#' `true` when the producer removed part of the content, for any reason. A
+#' representation that is approximate by nature, such as a description that
+#' shows only the type of a value, is not truncated. A member of a known name
+#' with a value of another type makes the representation invalid.
+#'
+#' At least one representation has `media_type: "text/plain"`, so every consumer
+#' can display something. Two representations must not have the same `type` and
+#' `media_type`. Representations with the same `type` are alternative formats of
+#' the same content; representations with different types show different aspects
+#' of the value. The array is in the order the producer recommends, and a
+#' producer should place the alternatives of one type next to each other, best
+#' first. A host displays by default the first representation it can display. A
+#' host may let the user switch between aspects; it then offers, for each type,
+#' the first representation of that type it can display, so its default is the
+#' same. A plain text representation of any type, including an unknown type, can
+#' be displayed. All representation data and metadata are untrusted: a host
+#' displays plain text as text and never interprets it as markup or code to run.
+#' A descriptor that violates these rules is invalid; a host that nevertheless
+#' keeps the view shows that it cannot be displayed and lets the user close it.
+#'
+#' A producer may limit how much content it generates and mark what it cuts with
+#' `truncated`. This is separate from the limits on messages: the `view/open`
+#' notification, and the response of a request that opens the view, must each
+#' fit the negotiated message limits after JSON encoding. If either complete
+#' message cannot fit after the reductions the producer permits, the producer
+#' fails the open with `limit_exceeded` and sends no `view/open`. A failure to
+#' generate a representation for which the producer defines no fallback is
+#' `producer_error`, unless a more specific error such as `interrupted` applies.
+#'
+#' A producer sends object views only to a host that accepts them; see View
+#' kinds and displays under `hello`. The ways in which a producer generates the
+#' representations, and the values it opens as object views, are defined by
+#' producer extensions.
+#'
+#'
 #' @section Common protocol: Methods:
 #'
 #'
 #' | Method            | Direction            | Kind         | Result                                                                        |
 #' | ----------------- | -------------------- | ------------ | ----------------------------------------------------------------------------- |
-#' | `view/open`       | Producer to viewer   | Notification | Descriptor and, for snapshot access, all column payloads.                    |
+#' | `view/open`       | Producer to viewer   | Notification | Descriptor and, for snapshot access, all column payloads or representations. |
 #' | `view/schema`     | Host to producer     | Request      | Current dimensions and schema.                                                |
 #' | `stream/next`     | Host to producer     | Request      | One forward-only Arrow IPC page and cursor metadata.                          |
 #' | `grid/rows`       | Host to producer     | Request      | One selected page from a random-access grid.                                  |
@@ -495,6 +625,42 @@
 #'
 #' `hello` is the first producer message on a new connection. A disconnect
 #' closes the views associated with that connection.
+#'
+#' ## View kinds and displays
+#'
+#' The `object` kind was added to protocol v1 after hosts that support only grid
+#' and producer extension kinds were deployed, and some of those hosts reject a
+#' descriptor of a kind they do not know. A producer therefore sends an `object`
+#' view only when it knows, before the connection starts, that the host accepts
+#' that kind. `hello` is sent without waiting for the host, so the host cannot
+#' announce this on the wire; how a host declares what it accepts is defined by
+#' each implementation (see the R producer extension and the reference host).
+#' Future view kinds follow the same rule. The common protocol does not require
+#' a particular set of view kinds; a producer may specify a minimum set in its
+#' extension.
+#'
+#' `view_kinds` is optional and, when present, is an array of distinct non-empty
+#' strings: the view kinds the producer may send in this session. A producer
+#' that includes it lists only kinds that both it and the host support. When it
+#' is omitted, the producer makes no statement, sends no `object` view, and the
+#' host keeps its previous expectations; it must not infer support for a
+#' particular extension kind from the omission. Unknown kind names are ignored.
+#'
+#' `displays` is optional and, when present, is an array of distinct non-empty
+#' strings. Each names a way the host can ask the producer to display a value,
+#' sent as the `display` parameter of `resources/open` or of a producer
+#' extension's open method. The meaning of each name is defined by the producer
+#' extension; this protocol treats it as an opaque token, and a host that does
+#' not know a name may show the name itself. A host sends only a name from this
+#' list, and sends none when the list is omitted. Omitting `display` from a
+#' request lets the producer choose. A listed name may still not apply to a
+#' particular value, in which case the request fails with `unsupported`.
+#' Declaring a display does not imply that the host or its user agreed to any
+#' work the display performs: a host never chooses a display on its own, and
+#' sends one only when the user selected it.
+#'
+#' `view_kinds` and `displays` are fixed for the session when `hello` is sent. A
+#' host that ignores them keeps the behavior it had before they were defined.
 #'
 #' `params.limits` is required and contains all six required limits, each a
 #' positive safe integer: `max_unacked_frames` and `max_unacked_bytes` bound the
@@ -918,14 +1084,20 @@
 #' }
 #' ```
 #'
-#' `node` is a required node id. A producer extension may accept additional open
-#' options. The producer resolves the node and opens it as a new top-level view,
-#' sending its `view/open` notification with `reason: "resource"` before the
-#' response. The result is that view's `view/open.params` descriptor; as for
-#' `object/open`, a host registers the view from the notification, must not
-#' create or revive a view from the response, and uses the response only to find
-#' the view. If building the response fails, the producer closes the view and
-#' does not send its `view/open`.
+#' `node` is a required node id. `display` is optional and, when present, is one
+#' of the names the producer listed in `hello.params.displays`; see View kinds
+#' and displays. A host does not send it to a producer that did not list that
+#' name. A producer returns `invalid_request` for a name it does not define and
+#' `unsupported` for a name that does not apply to the node or to the session.
+#' Omitting it lets the producer choose how to open the node. A producer
+#' extension may accept additional open options. The producer resolves the node
+#' and opens it as a new top-level view, sending its `view/open` notification
+#' with `reason: "resource"` before the response. The result is that view's
+#' `view/open.params` descriptor; as for `object/open`, a host registers the
+#' view from the notification, must not create or revive a view from the
+#' response, and uses the response only to find the view. If building the
+#' response fails, the producer closes the view and does not send its
+#' `view/open`.
 #'
 #' The opened view is a top-level view and has no parent view. It follows the
 #' usual view lifecycle and descriptor capabilities, including the producer's
@@ -1009,10 +1181,10 @@
 #' session without the capability omits the `capabilities` member and answers
 #' `resources/children` and `resources/open` with `unsupported`, without
 #' revealing any name or summary. The same rule applies to the built-in
-#' transport and to an embedded session started by [jdv_register()]. The tree is
-#' available as soon as the session exists, also before any view is open.
-#' [jdv_handle_request()] does not accept `resources/*` requests and returns
-#' `method_not_found`.
+#' transport and to an embedded session, whether it is started by
+#' `jdv_session_start()` or by [jdv_register()]. The tree is available as soon
+#' as the session exists, also before any view is open. [jdv_handle_request()]
+#' does not accept `resources/*` requests and returns `method_not_found`.
 #'
 #' The root lists the bindings of the global environment. Below a binding, the
 #' tree lists the slots of an S4 object (its attribute names other than `class`
@@ -1167,23 +1339,23 @@
 #' notifications work on every supported R version, but nothing below a binding
 #' is listed before R 4.6.0 because its value cannot be read.
 #'
-#' `resources/open` accepts `node` and the optional `mode` and `collation` of
-#' `object/open`, with the same values and errors. It opens the current value of
-#' the node as a new top-level view with `reason: "resource"`. The view's
-#' `title` is the variable name written as an R symbol (backquoted when it is
-#' not syntactic), followed by the steps below it, such as `x$a`, `x[[2]]`, or
-#' `obj@slot`. It is a display name only and takes no title slot, so it never
-#' replaces another view, even one opened with [jdv_view()] under the same
-#' title, and opening the same variable again gives another view with the same
-#' title. The `view/open` notification is queued before the response, and the
-#' view is closed if the response cannot be built. Opening counts against
-#' `jdv.max_tables` like any other registration. From R 4.6.0 the view follows
-#' the binding as [jdv_view()] does: the descriptor carries `tracking`, refresh
-#' reads the current value, and a reassigned variable updates the view. A value
-#' that is a sequential stream, a node below a binding of the global
-#' environment, or an R version before 4.6.0, gives a view without tracking.
-#' Listing never closes a view, and opening may close the oldest view when
-#' `jdv.max_tables` is reached.
+#' `resources/open` accepts `node` and the optional `mode`, `collation`, and
+#' `display` of `object/open`, with the same values and errors. It opens the
+#' current value of the node as a new top-level view with `reason: "resource"`.
+#' The view's `title` is the variable name written as an R symbol (backquoted
+#' when it is not syntactic), followed by the steps below it, such as `x$a`,
+#' `x[[2]]`, or `obj@slot`. It is a display name only and takes no title slot,
+#' so it never replaces another view, even one opened with [jdv_view()] under
+#' the same title, and opening the same variable again gives another view with
+#' the same title. The `view/open` notification is queued before the response,
+#' and the view is closed if the response cannot be built. Opening counts
+#' against `jdv.max_tables` like any other registration. From R 4.6.0 the view
+#' follows the binding as [jdv_view()] does: the descriptor carries `tracking`,
+#' refresh reads the current value, and a reassigned variable updates the view.
+#' A value that is a sequential stream, a node below a binding of the global
+#' environment, an object view, or an R version before 4.6.0, gives a view
+#' without tracking. Listing never closes a view, and opening may close the
+#' oldest view when `jdv.max_tables` is reached.
 #'
 #' A children page that does not fit `jdv.max_message_bytes` is shortened to
 #' fewer children, with `next_offset` pointing at the first child left out. A
@@ -1331,15 +1503,18 @@
 #' @section R producer extension: `object/open`:
 #'
 #'
-#' Parameters are `view`, `generation`, a non-empty `path`, and optional `mode`
-#' and `collation`. `mode` must be exactly `"auto"`, `"snapshot"`, or `"paged"`;
-#' when omitted, it defaults to `"auto"`. `collation` must be exactly `"C"` or
-#' `"locale"`; when omitted, it uses the same `getOption("jdv.collation", "C")`
-#' default as [jdv_register()]. These options apply when the selected value
-#' opens as a grid and do not inherit from the parent view. If the selected
-#' value opens as a tree, valid `mode` and `collation` values are ignored.
-#' Invalid values, including explicit `null`, return `invalid_request`.
-#' `object/children` does not accept these options.
+#' Parameters are `view`, `generation`, a non-empty `path`, and optional `mode`,
+#' `collation`, and `display`. `display` takes the names described under Object
+#' views and displays, with the same rules as for `resources/open`: a host sends
+#' only a name listed in `hello.params.displays`. `mode` must be exactly
+#' `"auto"`, `"snapshot"`, or `"paged"`; when omitted, it defaults to `"auto"`.
+#' `collation` must be exactly `"C"` or `"locale"`; when omitted, it uses the
+#' same `getOption("jdv.collation", "C")` default as [jdv_register()]. These
+#' options apply when the selected value opens as a grid and do not inherit from
+#' the parent view. If the selected value opens as a tree or an object view,
+#' valid `mode` and `collation` values are ignored. Invalid values, including
+#' explicit `null`, return `invalid_request`. `display` does not inherit from
+#' the parent view either. `object/children` does not accept these options.
 #'
 #' On a tree view, every path step uses the `type` discriminant from the table
 #' above. On a grid view, the first step must select a drillable cell:
@@ -1373,9 +1548,10 @@
 #' source only when a drillable column needs subsequent cell capture. Retained
 #' source references are released when the view closes.
 #'
-#' `object/open` resolves the selected value once, holding that captured value
-#' in the new view. A path that cannot be resolved returns `unavailable`;
-#' malformed paths return `invalid_request`, missing views return
+#' `object/open` resolves the selected value once and builds the child view from
+#' that captured value; an object view keeps only its representations and view
+#' metadata after they are generated. A path that cannot be resolved returns
+#' `unavailable`; malformed paths return `invalid_request`, missing views return
 #' `view_not_found`, and old generations return `stale_generation`. The result
 #' is the child's `view/open.params` descriptor, but the child is registered by
 #' the `view/open` notification that precedes the response (see the Notification
@@ -1397,10 +1573,10 @@
 #' evaluate it, and it does not identify the view or take a title slot. A tree
 #' child starts a new root with an empty path; the descriptor may identify its
 #' parent with `parent`. The limit is 32 live descendant views total per root,
-#' counting nested tree and grid views across all levels. Closing a child
-#' releases its slot for a later child view. Closing, replacing, or evicting a
-#' parent closes its descendants; each cascaded child emits `view/closed` with
-#' `reason: "parent_closed"`.
+#' counting nested tree, grid, and object views across all levels. Closing a
+#' child releases its slot for a later child view. Closing, replacing, or
+#' evicting a parent closes its descendants; each cascaded child emits
+#' `view/closed` with `reason: "parent_closed"`.
 #'
 #' The browser uses the same child-view navigation for tree and grid parents.
 #' Opening controls appear only in drillable cells and use the displayed row's
@@ -1580,6 +1756,142 @@
 #' Replacing or evicting a parent has the same descendant-close effect.
 #'
 #'
+#' @section R producer extension: Object views and displays:
+#'
+#'
+#' The R producer opens object views only in a session whose host declared that
+#' it accepts them before the session started (see Host view kinds under
+#' Registration API). In such a session, `hello` carries
+#' `view_kinds: ["grid", "tree", "object"]` and
+#' `displays: ["auto", "tree", "object"]`; `"print"` is added to `displays` when
+#' the producer supports it; otherwise a request for `"print"` returns
+#' `unsupported`. In any other session, `hello` omits both fields and no object
+#' view is sent.
+#'
+#' The `display` argument of [jdv_view()] and [jdv_register()], and the
+#' `display` parameter of `resources/open` and `object/open`, take these names:
+#'
+#' | `display`  | Opens                                                                                                            |
+#' | ---------- | ---------------------------------------------------------------------------------------------------------------- |
+#' | `"auto"`   | The view chosen by the table below. This is the default, and omitting the parameter has the same effect.         |
+#' | `"tree"`   | A tree view. A value that opens as a grid, including a sequential one, returns `unsupported`.                    |
+#' | `"object"` | An object view with built-in representations, which dispatch no R method on the value and read no element of an ALTREP constant in its code. |
+#' | `"print"`  | An object view with the output of [print()], or of [methods::show()] for an S4 object, run once for this request. A sequential source returns `unsupported`. |
+#'
+#' `"object"` and `"print"` differ in what they run. `"object"` builds the
+#' representations inside the producer: it reads the stored value and calls no
+#' [print()], [format()], or [methods::show()] method, and no other S3 or S4
+#' method defined for the value. `"print"` calls the value's printing method,
+#' which may run any code, such as a database query; it is run only when the
+#' user asks for it and never when listing, subscribing, tracking, refreshing,
+#' reconnecting, or redrawing. Neither guarantee covers the evaluation of the R
+#' expression passed to [jdv_view()] or [jdv_register()].
+#'
+#' With `"auto"`, the grid adapters described under Registration API take
+#' precedence. For the other values, the producer applies the rules below; it
+#' does not choose a display merely because a value has a class or a printing
+#' method:
+#'
+#' | Value                                                     | `"auto"` opens                                       |
+#' | --------------------------------------------------------- | ---------------------------------------------------- |
+#' | A value that opens as a grid, including a sequential one  | A grid, as before.                                   |
+#' | A closure, builtin, or special                            | An object view.                                      |
+#' | A symbol, a call without a class attribute, or a formula (a call whose class attribute is exactly `"formula"`) | An object view. |
+#' | A quosure or an expression vector                         | A tree view.                                         |
+#' | An external pointer, weak reference, or byte code object with no class attribute and no applicable grid adapter | An object view. |
+#' | Any other value, such as a call of another class, an `lm` or `htest` object, an R6 object, or an S4 object | A tree view, as before. |
+#'
+#' A call is classified by its class attribute before its type, so a quosure,
+#' whose class includes `formula`, is not taken for a formula. When the host
+#' does not accept object views, `"auto"` opens what it opened before this
+#' extension, and `"object"` and `"print"` return `unsupported`.
+#'
+#' For a supported explicit `"print"` request, the producer returns the
+#' captured output as `jdv.text`. The built-in representations are:
+#'
+#' | Value                                    | Representation                                                                                                   |
+#' | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+#' | A closure                                | `jdv.source` from the source reference kept in memory with the function, or else from [deparse()].              |
+#' | A builtin or special                     | `jdv.text` naming the primitive, such as `.Primitive("sum")`, so that it does not look like R source.            |
+#' | A symbol, call, formula, or expression   | `jdv.source` from [deparse()], without evaluating it.                                                            |
+#' | A quosure                                | `jdv.source` of its expression, then `jdv.text` stating that its environment is not shown.                       |
+#' | Any other value                          | `jdv.text` describing its type.                                                                                  |
+#'
+#' `jdv.source` has `metadata.language` set to `"r"`. A source reference is used
+#' only when its lines are held in memory; the producer never reads a source
+#' file. Before calling [deparse()], the producer inspects what it would print,
+#' without following environments or forcing promises. When the code holds a
+#' constant whose data an ALTREP class computes (reading it would run that
+#' class's code), or it cannot be inspected safely or within the producer's
+#' internal bounds, the code is not deparsed: the representation is one
+#' `jdv.text` describing the type of the value and why its code is not shown.
+#' These bounds are not part of the protocol. Code written in source does not
+#' hold such constants: a range such as `1:10` is a call there, not a value. The
+#' description of a type gives the type from [typeof()], and adds the
+#' class attribute, stored length, and `dim` attribute only when they can be
+#' read without calling a method and with bounded work; otherwise it gives the
+#' type alone. A stored length is not a row count or the number of rows left in
+#' a stream. For an explicit `"object"` display, the producer inspects the
+#' original value without calling a source adapter, and does not create,
+#' advance, take ownership of, or close a stream.
+#'
+#' The text of all representations together is limited to 1 MiB of UTF-8, and
+#' the `view/open` notification and the response of `resources/open` or
+#' `object/open` are each limited to 2 MiB or `jdv.max_message_bytes` after JSON
+#' encoding, whichever is smaller. JSON escaping can make the encoded text
+#' larger than its source: a single control byte can expand to six bytes. Both
+#' messages carry the same representations. Content that does not fit is cut at
+#' a complete UTF-8 character, at the nearest line break when one is close, and
+#' marked with `truncated: true`; optional representations of lower priority are
+#' removed before the required plain text one is cut. Fitting the encoded
+#' messages reuses the text already generated and never runs [print()] or
+#' [methods::show()] again. Each representation is converted to UTF-8 when it is
+#' generated, before it is measured or cut; text that cannot be converted is
+#' replaced by the description of the type. These limits bound the result, not
+#' the memory or time used while generating it; the inspection before
+#' [deparse()] keeps that work roughly in line with its bounds without bounding
+#' it exactly. An empty representation is valid; if non-empty content would be
+#' cut to nothing, the open fails with `limit_exceeded`.
+#'
+#' The producer decides which view to open before it generates anything, then
+#' generates the representations, validates them, and only then registers the
+#' view and queues its `view/open`. A failure at any step registers nothing and
+#' sends no `view/open`. When a built-in representation cannot be generated
+#' safely, the producer replaces the representations of that value with the
+#' single description of its type; for a quosure, this replaces both. A failure
+#' of [print()] or [methods::show()] is `producer_error`, and the producer does
+#' not fall back to another display.
+#'
+#' The R producer's object views have `access: "snapshot"`, declare neither
+#' `refresh` nor `track`, and carry no `tracking`; `view/refresh` and
+#' `view/track` return `unsupported`. An object view cannot be the parent of
+#' `object/children` or `object/open`, which return `unsupported` for it, but
+#' `object/open` can open an object view as a child. An object view descriptor
+#' may include `type`, from [typeof()], and `class`, from the stored class
+#' attribute when it can be read safely with bounded work; it omits `class`
+#' otherwise. Neither field is needed to display the view. After the
+#' representations are generated, the view retains only them and its view
+#' metadata, not the value.
+#'
+#' [jdv_view()] follows a variable by default. When the view it opens is an
+#' object view, it opens without following the variable if `track` was not given
+#' or is `FALSE`, and fails before generating anything if `track = TRUE` was
+#' given explicitly, including when a wrapper function passes it on.
+#' [jdv_register()] fails in the same way when `binding` is not `NULL`. The
+#' error names the conflicting arguments and suggests `display = "tree"` when
+#' the variable must be followed and the value can be shown as a tree, or
+#' `display = "auto"` for a value that opens as a trackable grid. Selecting an
+#' object view automatically neither emits nor consumes the warning that a
+#' variable cannot be followed. `resources/open` opens an object view without
+#' following the variable. Refresh and tracked updates keep the existing grid
+#' and tree selection rules, so their kind may change between grid and tree, but
+#' never to an object view: only a new open selects an object view
+#' automatically.
+#'
+#' Registry-free handles ([jdv_handle()]) do not open object views; they keep
+#' choosing between grid and tree as before, whatever the session accepts.
+#'
+#'
 #' @section R producer extension: R-specific descriptor and runtime details:
 #'
 #'
@@ -1717,36 +2029,46 @@
 #'   x,
 #'   title = NULL,
 #'   mode = c("auto", "snapshot", "paged"),
-#'   collation = NULL
+#'   collation = NULL,
+#'   binding = NULL,
+#'   display = c("auto", "tree", "object", "print")
 #' )
+#'
+#' jdv_session_start(host = NULL)
 #'
 #' jdv_rpc(request = NULL)
 #'
 #' jdv_view(x, title = NULL, mode = c("auto", "snapshot", "paged"),
-#'   collation = NULL)
+#'   collation = NULL, track = TRUE,
+#'   display = c("auto", "tree", "object", "print"))
+#'
+#' jdv_connect(address = NULL, host = NULL)
 #'
 #' jdv_close(id = NULL)
 #' ```
 #'
-#' `x` may be a data frame, matrix, or another R object. Data frames and
-#' matrices register as grid views. Arrow Table, RecordBatch, RecordBatchReader,
-#' and Dataset objects, Arrow dplyr queries, `nanoarrow_array_stream` pointers,
-#' and Polars DataFrame, Series, and LazyFrame objects register as forward-only
-#' Arrow grid views. A Polars Series is shown as a one-column table. Lazy
-#' sources (Arrow datasets and queries and Polars LazyFrames) start running
-#' their query when they are registered; classifying them for a view does not
-#' run it. A LazyFrame runs on the Polars streaming engine and preserves the
-#' query's output order where the query defines one. Arrow objects and Polars
-#' objects export their stream through the arrow and polars packages without
-#' nanoarrow. Polars objects are exported with the oldest Polars compatibility
-#' level. `nanoarrow_array_stream` pointers use the optional nanoarrow producer
-#' adapter. When the package an adapter needs is unavailable, or the installed
-#' polars cannot export a stream, registration fails with the `unsupported`
-#' error code and names that package. Their `mode` and `collation` arguments do
-#' not change sequential access. Other objects use the tree view by default.
-#' [jdv_register()] returns `list(id, generation)` and does not open a socket.
-#' Its `view/open` message, and every other notification, is queued; see the
-#' Notification delivery section.
+#' `x` may be a data frame, matrix, or another R object. With
+#' `display = "auto"`, data frames and matrices register as grid views, and the
+#' following adapter and query rules apply when a value opens as a sequential
+#' grid. Arrow Table, RecordBatch, RecordBatchReader, and Dataset objects, Arrow
+#' dplyr queries, `nanoarrow_array_stream` pointers, and Polars DataFrame,
+#' Series, and LazyFrame objects register as forward-only Arrow grid views. A
+#' Polars Series is shown as a one-column table. Lazy sources (Arrow datasets
+#' and queries and Polars LazyFrames) start running their query when they are
+#' registered; classifying them for a view does not run it. A LazyFrame runs on
+#' the Polars streaming engine and preserves the query's output order where the
+#' query defines one. Arrow objects and Polars objects export their stream
+#' through the arrow and polars packages without nanoarrow. Polars objects are
+#' exported with the oldest Polars compatibility level. `nanoarrow_array_stream`
+#' pointers use the optional nanoarrow producer adapter. When the package an
+#' adapter needs is unavailable, or the installed polars cannot export a stream,
+#' registration fails with the `unsupported` error code and names that package.
+#' Their `mode` and `collation` arguments do not change sequential access. Other
+#' objects use the tree view by default, or an object view as described under
+#' Object views and displays; `display` selects another view. [jdv_register()]
+#' returns `list(id, generation)` and does not open a socket. Its `view/open`
+#' message, and every other notification, is queued; see the Notification
+#' delivery section.
 #'
 #' [jdv_view()] registers the view, opens the local connection on first use
 #' (unless [jdv_connect()] already did), sends `hello` on a new connection, then
@@ -1764,17 +2086,58 @@
 #' Passing a JSON string to [jdv_rpc()] remains a synchronous,
 #' transport-independent embedding call.
 #'
-#' The address is selected from `options(jdv.address = ...)`, then `JDV_ADDRESS`,
-#' then `discovery.json` under the user cache directory. On Linux and other Unix
-#' systems, the directory is `$XDG_CACHE_HOME/jdv` or `~/.cache/jdv`; on macOS it
-#' is `~/Library/Caches/jdv`; on Windows it is `%LOCALAPPDATA%/jdv` or
+#' Unless an address is given to [jdv_connect()], it is selected from
+#' `options(jdv.address = ...)`, then `JDV_ADDRESS`, then `discovery.json` under
+#' the user cache directory. On Linux and other Unix systems, the directory is
+#' `$XDG_CACHE_HOME/jdv` or `~/.cache/jdv`; on macOS it is
+#' `~/Library/Caches/jdv`; on Windows it is `%LOCALAPPDATA%/jdv` or
 #' `%USERPROFILE%/AppData/Local/jdv`. The discovery file is at most 64 KiB and
-#' contains a string field named `socketPath`. Unix-domain socket paths may be raw
-#' absolute paths or `unix:///absolute/path`; Windows named-pipe addresses use
-#' `npipe:////./pipe/NAME`. A `tcp://localhost:port`, `tcp://127.0.0.1:port`, or
-#' `tcp://[::1]:port` address is accepted only when explicitly configured. TCP has
-#' no authentication, and named-pipe ACLs are not hardened. Windows named pipes
-#' must use byte-type mode; message-type pipes are unsupported.
+#' contains a string field named `socketPath`. Unix-domain socket paths may be
+#' raw absolute paths or `unix:///absolute/path`; Windows named-pipe addresses
+#' use `npipe:////./pipe/NAME`. A `tcp://localhost:port`,
+#' `tcp://127.0.0.1:port`, or `tcp://[::1]:port` address is also accepted,
+#' including from the discovery file. TCP has no authentication, and named-pipe
+#' ACLs are not hardened. Windows named pipes must use byte-type mode;
+#' message-type pipes are unsupported.
+#'
+#' ## Host view kinds
+#'
+#' A host declares the view kinds it accepts together with the address the
+#' producer connects to, so that the declaration is fixed before `hello` and the
+#' first `view/open` are sent:
+#'
+#' - The discovery file may contain a `host` object with a `view_kinds` array of
+#'   strings, written in the same record as `socketPath`, for example
+#'   `{"socketPath": "...", "host": {"view_kinds": ["grid", "tree",
+#'   "object"]}}`. The producer uses it only when it selected the address from
+#'   that file. When that address is a TCP address, the producer still connects
+#'   to it but ignores the whole `host` object, including for the check of
+#'   required kinds below, because another host may later listen on the same
+#'   port. The reference host generates a fresh Unix-domain socket or named-pipe
+#'   name for each instance.
+#' - [jdv_connect()] accepts `host`, a named list such as
+#'   `list(view_kinds = c("grid", "tree", "object"))`, together with an
+#'   explicit `address`, which may be a TCP address. `host` without an
+#'   `address` is an error.
+#' - An embedding host calls `jdv_session_start()` with `host` before it
+#'   registers any view. The call starts the session and queues `hello` once,
+#'   before any `view/open`; later [jdv_register()] calls use that session.
+#'   Without it, the session starts with the first registration, as before,
+#'   and accepts no object view.
+#'
+#' An address taken from `options(jdv.address)` or `JDV_ADDRESS`, or given to
+#' [jdv_connect()] without `host`, carries no declaration, and the producer does
+#' not combine it with a declaration in the discovery file. A declaration lists
+#' every kind the host accepts. Unknown kind names are ignored. A missing or
+#' malformed declaration in the discovery file enables no additional kind. A
+#' well-formed declaration, explicit or taken from a discovery record that is
+#' not a TCP address, that omits `grid` or `tree` is incompatible with this
+#' producer, and connecting or starting the session fails before `hello` is
+#' sent. The declaration holds for one session; it cannot be changed after the
+#' session starts, and it is cleared when the session fails to start,
+#' disconnects, or ends, and when the package is reloaded. A declaration states
+#' what the host can display; it does not mean that the user agreed to run
+#' [print()].
 #'
 #' Host support depends on the R front end's event loop and interrupt behavior.
 #' Rgui, RStudio, R.app, Esc/Ctrl-C delivery, and true top-level behavior must
@@ -1973,11 +2336,12 @@
 #' - `"transport"`: the built-in connection, whenever one is open. The
 #'   transport sends the queue itself, before the response of the request being
 #'   handled, so a notification always precedes the response that caused it.
-#' - `"embedded"`: a session started by [jdv_register()] when no connection
-#'   exists. `hello` is queued before the first `view/open`. The host takes the
-#'   queue with [jdv_notifications()], which returns the JSON messages in order.
-#'   The session remains after its last view closes so the final `view/closed`
-#'   can be taken, and ends with [jdv_disconnect()].
+#' - `"embedded"`: a session started explicitly by `jdv_session_start()`, or
+#'   implicitly by the first [jdv_register()] when no connection exists. `hello`
+#'   is queued once when the session starts, before any `view/open`. The host
+#'   takes the queue with [jdv_notifications()], which returns the JSON messages
+#'   in order. The session remains after its last view closes so the final
+#'   `view/closed` can be taken, and ends with [jdv_disconnect()].
 #'
 #' Ownership never moves implicitly: [jdv_connect()] and [jdv_view()] fail while
 #' an embedded session exists, and [jdv_notifications()] fails while the
@@ -2102,6 +2466,40 @@
 #' APIs. The POSIX input handler uses the installed `R_ext/eventloop.h` external
 #' interface, which is not a stable API. No GPL R source or later implementation
 #' is copied.
+#'
+#' @section Reference host: View kinds and browser connections:
+#'
+#'
+#' The reference host writes `host.view_kinds` in its discovery file, in the
+#' same record as `socketPath` (see Host view kinds under the R producer
+#' extension's Registration API), listing the kinds its browser viewer displays:
+#' `grid`, `tree`, and `object`.
+#'
+#' A browser declares the view kinds it displays when it opens the WebSocket
+#' connection. The host accepts a browser only if the declaration includes every
+#' kind the host may deliver, not only the kinds of the views open at the time,
+#' because a view opened later must not reach a browser that cannot show it. A
+#' browser whose declaration is missing, malformed, or incomplete, such as a
+#' page loaded from an older host, receives an error asking it to reload the
+#' page, and the connection is closed before `welcome`; it is not attached and
+#' its requests are not forwarded. The Origin and token checks are applied first
+#' as before. The host keeps the views of a producer while no browser is
+#' attached, and a browser that attaches later receives them in `welcome`.
+#' Producers do not wait for a browser. This check is between the host and its
+#' browsers and does not change the producer protocol.
+#'
+#'
+#' @section Browser viewer: Object views:
+#'
+#'
+#' The viewer shows the first representation it can display, following the order
+#' rules under Common protocol: Object views, and lets the user switch to the
+#' other types it can display. Plain text is inserted as DOM text, never as
+#' HTML, in a monospaced block that keeps line breaks. `metadata.language` is
+#' shown as a label only. A truncated representation is marked as cut short. A
+#' descriptor that violates the rules shows an error instead of content, and the
+#' view can still be closed.
+#'
 #'
 #' @seealso
 #' [jdv_register()], [jdv_rpc()], [jdv_view()], [jdv_close()], [jdv_query_spec]
