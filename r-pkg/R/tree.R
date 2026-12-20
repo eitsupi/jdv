@@ -1182,19 +1182,17 @@
   }
   view <- .jdv_display_view(source, display)
   if (view %in% c("object", "print")) {
-    # "print" runs the method of the selected value itself.
-    representations <- .jdv_display_representations(
-      if (identical(view, "print")) original else x,
-      source,
-      view
-    )
+    # "print" runs the method of the selected value itself, and the view
+    # describes the value it shows.
+    target <- if (identical(view, "print")) original else x
+    representations <- .jdv_display_representations(target, source, view)
     # A printing method can close views or end the session.
     .jdv_display_check_session(session)
     if (!.jdv_tree_entry_is_current(parent)) {
       query_error("view_not_found", "Parent view is no longer active.")
     }
     return(.jdv_tree_register(
-      x,
+      target,
       title = title,
       parent = parent,
       reason = "child",

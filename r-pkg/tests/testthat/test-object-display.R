@@ -80,6 +80,15 @@ local({
     )
   }
 
+  # Tests of printed output need a session that can capture it; elsewhere
+  # "print" is unsupported, which other tests check.
+  skip_if_no_print <- function() {
+    skip_if_not(
+      .jdv_object_print_supported(),
+      "Printed output cannot be captured in this session"
+    )
+  }
+
   test_that("display selects the view for each kind of value", {
     object_session()
     f <- function(x) {
@@ -89,10 +98,12 @@ local({
     expect_identical(open_of(f, display = "auto")$kind, "object")
     expect_identical(open_of(f, display = "tree")$kind, "tree")
     expect_identical(open_of(f, display = "object")$kind, "object")
-    printed <- open_of(f, display = "print")
-    expect_identical(printed$kind, "object")
-    expect_identical(printed$representations[[1L]]$type, "jdv.text")
-    expect_match(printed$representations[[1L]]$data, "x + 1", fixed = TRUE)
+    if (.jdv_object_print_supported()) {
+      printed <- open_of(f, display = "print")
+      expect_identical(printed$kind, "object")
+      expect_identical(printed$representations[[1L]]$type, "jdv.text")
+      expect_match(printed$representations[[1L]]$data, "x + 1", fixed = TRUE)
+    }
 
     df <- data.frame(a = 1:2)
     expect_identical(open_of(df)$kind, "grid")
@@ -104,8 +115,10 @@ local({
     as_object <- open_of(df, display = "object")
     expect_identical(as_object$kind, "object")
     expect_match(as_object$representations[[1L]]$data, "data.frame")
-    as_print <- open_of(df, display = "print")
-    expect_match(as_print$representations[[1L]]$data, "a\n1 1", fixed = TRUE)
+    if (.jdv_object_print_supported()) {
+      as_print <- open_of(df, display = "print")
+      expect_match(as_print$representations[[1L]]$data, "a\n1 1", fixed = TRUE)
+    }
 
     listed <- list(a = 1)
     expect_identical(open_of(listed)$kind, "tree")
@@ -121,6 +134,7 @@ local({
   })
 
   test_that("print runs show() for an S4 object", {
+    skip_if_no_print()
     object_session()
     methods::setClass("jdvDisplayShown", representation(x = "numeric"))
     on.exit(methods::removeClass("jdvDisplayShown"), add = TRUE)
@@ -134,13 +148,55 @@ local({
 
   test_that("display must be exactly one of the names", {
     object_session()
-    for (display in list("p", "Print", NA_character_, c("auto", "tree"), 1)) {
+    invalid <- list(
+      "p",
+      "Print",
+      NA_character_,
+      c("auto", "tree"),
+      c("auto", "tree", "object", "print"),
+      structure("object", class = "jdvdisp_name"),
+      factor("object"),
+      1
+    )
+    for (display in invalid) {
       expect_error(
         jdv_register(list(1), display = display),
         "'display'",
         class = "jdv_error_invalid_argument"
       )
     }
+    expect_identical(entries(), character())
+  })
+
+  test_that("a named display is the plain name it holds", {
+    skip_if_not_installed("withr")
+    object_session()
+    local_trap()
+    choices <- c(look = "object", run = "print")
+    params <- open_of(trap(), display = choices["look"])
+    expect_identical(params$kind, "object")
+    expect_identical(params$type, "list")
+    expect_identical(
+      c(counts$print, counts$source, counts$format),
+      c(0L, 0L, 0L)
+    )
+    if (.jdv_object_print_supported()) {
+      open_of(trap(), display = choices["run"])
+      expect_identical(counts$print, 1L)
+    }
+    expect_identical(
+      .jdv_display_arg(structure("tree", names = "a", extra = 1)),
+      "tree"
+    )
+  })
+
+  test_that("an invalid title fails before the value is printed", {
+    skip_if_not_installed("withr")
+    object_session()
+    local_trap()
+    expect_error(jdv_register(trap(), title = NA_character_, display = "print"))
+    expect_error(jdv_register(trap(), title = c("a", "b"), display = "print"))
+    expect_identical(counts$print, 0L)
     expect_identical(entries(), character())
   })
 
@@ -210,6 +266,7 @@ local({
   })
 
   test_that("print runs the method once per request and never otherwise", {
+    skip_if_no_print()
     skip_if_not_installed("withr")
     object_session()
     local_trap()
@@ -250,6 +307,7 @@ local({
   })
 
   test_that("resources/open prints a readable binding once", {
+    skip_if_no_print()
     skip_if_not(.jdv_track_supported(), "Bindings are read safely on R 4.6.0+")
     skip_if_not_installed("withr")
     object_session()
@@ -282,16 +340,14 @@ local({
   })
 
   test_that("print runs the method of the value that was passed", {
+    skip_if_no_print()
     object_session()
     local_methods(list(
       print.jdvdisp_outer = function(x, ...) cat("outer\n"),
       print.jdvdisp_inner = function(x, ...) cat("inner\n"),
       jdv_source.jdvdisp_outer = function(x, ...) {
         structure(
-          list(
-            kind = "tree",
-            data = structure(list(), class = "jdvdisp_inner")
-          ),
+          list(kind = "tree", data = structure(1:3, class = "jdvdisp_inner")),
           class = "jdv_tree_source"
         )
       }
@@ -299,6 +355,9 @@ local({
     value <- structure(list(), class = "jdvdisp_outer")
     params <- open_of(value, display = "print")
     expect_identical(params$representations[[1L]]$data, "outer\n")
+    # The descriptor describes the printed value, not the adapted one.
+    expect_identical(params$type, "list")
+    expect_identical(unlist(params$class), "jdvdisp_outer")
     parent <- jdv_register(list(value))
     jdv_notifications()
     child <- rpc(
@@ -311,9 +370,12 @@ local({
       )
     )
     expect_identical(child$result$representations[[1L]]$data, "outer\n")
+    expect_identical(child$result$type, "list")
+    expect_identical(unlist(child$result$class), "jdvdisp_outer")
   })
 
   test_that("print on older R runs once for a direct call", {
+    skip_if_no_print()
     skip_if_not_installed("withr")
     object_session()
     local_trap()
@@ -364,6 +426,7 @@ local({
     skip_if_not_installed("withr")
     local_mocked_bindings(.jdv_object_print_supported = function() FALSE)
     object_session()
+    local_trap()
     hello_displays <- .jdv_state$session_displays
     expect_identical(hello_displays, c("auto", "tree", "object"))
     parent <- jdv_register(list(1))
@@ -384,6 +447,27 @@ local({
       "UTF-8",
       class = "jdv_error_unsupported"
     )
+    # Nothing is printed where the output cannot be captured.
+    expect_error(
+      jdv_register(trap(), display = "print"),
+      class = "jdv_error_unsupported"
+    )
+    expect_identical(
+      rpc(
+        "object/open",
+        list(
+          view = parent$id,
+          generation = parent$generation,
+          path = list(list(type = "index", index = 1)),
+          display = "print"
+        )
+      )$error$code,
+      "unsupported"
+    )
+    expect_identical(counts$print, 0L)
+    # The other displays are unaffected.
+    expect_identical(open_of(trap(), display = "object")$kind, "object")
+    expect_identical(open_of(trap(), display = "tree")$kind, "tree")
   })
 
   test_that("a print that was not offered stays unavailable to requests", {
@@ -413,9 +497,16 @@ local({
     local_trap()
     value <- trap()
     binding <- jdv_binding("value", environment())
+    if (.jdv_object_print_supported()) {
+      expect_error(
+        jdv_register(value, binding = binding, display = "print"),
+        "'binding' cannot be used with display = \"print\".*display = \"tree\"",
+        class = "jdv_error_invalid_argument"
+      )
+    }
     expect_error(
-      jdv_register(value, binding = binding, display = "print"),
-      "'binding' cannot be used with display = \"print\".*display = \"tree\"",
+      jdv_register(value, binding = binding, display = "object"),
+      "'binding' cannot be used with display = \"object\".*display = \"tree\"",
       class = "jdv_error_invalid_argument"
     )
     expect_identical(counts$print, 0L)
@@ -468,6 +559,7 @@ local({
   })
 
   test_that("a session that ends while printing registers nothing", {
+    skip_if_no_print()
     skip_if_not_installed("withr")
     object_session()
     local_methods(list(

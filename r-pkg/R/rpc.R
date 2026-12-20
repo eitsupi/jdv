@@ -1006,7 +1006,7 @@ jdv_register <- function(
   if (!is.null(collation)) {
     collation <- .jdv_match_arg(collation, c("C", "locale"), "'collation'")
   }
-  display <- .jdv_display_arg(display)
+  display <- if (missing(display)) "auto" else .jdv_display_arg(display)
   tracking <- if (!is.null(binding)) .jdv_binding_verify(x, binding)
   registered <- .jdv_register_internal(
     x,
@@ -1061,6 +1061,10 @@ jdv_register <- function(
     c("C", "locale"),
     "'collation' or option 'jdv.collation'"
   )
+  # A title that cannot be used fails before anything runs.
+  if (!is.null(title)) {
+    title <- query_string(title, 4096L)
+  }
   started <- .jdv_session_ensure()
   session <- .jdv_state$session_counter
   completed <- FALSE
@@ -1080,14 +1084,14 @@ jdv_register <- function(
     .jdv_display_untrackable(original, source, display, "'binding'")
   }
   registered <- if (object) {
-    representations <- .jdv_display_representations(
-      if (identical(view, "print")) original else x,
-      source,
-      view
-    )
+    # The view shows, and its descriptor describes, one value: the value
+    # passed for "print", whose own method runs, and otherwise the selected
+    # value.
+    target <- if (identical(view, "print")) original else x
+    representations <- .jdv_display_representations(target, source, view)
     .jdv_display_check_session(session)
     .jdv_tree_register(
-      x,
+      target,
       title = title,
       reason = reason,
       title_slot = title_slot,

@@ -80,25 +80,30 @@
   c("auto", "tree", "object", if (.jdv_object_print_supported()) "print")
 }
 
-# The `display` argument of jdv_view() and jdv_register(): "auto" when it is
-# not given, otherwise exactly one of the names. Partial matching is not
-# allowed, because "print" runs code.
+# The `display` argument of jdv_view() and jdv_register() when it is given:
+# exactly one of the names, as a plain string. Partial matching is not
+# allowed, because "print" runs code. A classed value is refused rather than
+# compared, since comparing it could dispatch on it. The result is the
+# package's own name, without the argument's names or other attributes, so
+# that later comparisons agree with the check.
 .jdv_display_arg <- function(display) {
-  if (identical(display, .jdv_displays)) {
-    return("auto")
-  }
   if (
     !is.character(display) ||
+      is.object(display) ||
       length(display) != 1L ||
-      is.na(display) ||
-      !display %in% .jdv_displays
+      is.na(display)
   ) {
+    position <- NA_integer_
+  } else {
+    position <- match(as.vector(display), .jdv_displays)
+  }
+  if (is.na(position)) {
     jdv_abort(
       "invalid_argument",
       "'display' must be one of \"auto\", \"tree\", \"object\", or \"print\"."
     )
   }
-  display
+  .jdv_displays[[position]]
 }
 
 # The `display` parameter of a request: "auto" when it is omitted. A name that
@@ -119,6 +124,7 @@
   ) {
     query_error("invalid_request", "Invalid display.")
   }
+  display <- .jdv_displays[[match(as.vector(display), .jdv_displays)]]
   if (!display %in% .jdv_state$session_displays) {
     query_error(
       "unsupported",

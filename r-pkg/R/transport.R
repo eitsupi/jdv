@@ -920,7 +920,7 @@ jdv_view <- function(
   if (!is.logical(track) || length(track) != 1L || is.na(track)) {
     jdv_abort("invalid_argument", "'track' must be TRUE or FALSE.")
   }
-  display <- .jdv_display_arg(display)
+  display <- if (missing(display)) "auto" else .jdv_display_arg(display)
   # Find the binding before x is evaluated, and without evaluating anything.
   untracked <- NULL
   version_warning <- FALSE
@@ -969,22 +969,32 @@ jdv_view <- function(
   was_connected <- !is.null(status) && isTRUE(status$connected)
   had_entries <- length(ls(.jdv_state$entries, all.names = TRUE)) > 0L
   .jdv_transport_connect()
+  epoch <- .jdv_state$transport_epoch
+  # A call that ends before its view is registered, by an error or by an
+  # interrupt, for example while a value is printed, closes a connection that
+  # it opened, so that no empty session is left behind. A connection that a
+  # printing method replaced is not this call's to close.
+  registered_ok <- FALSE
+  on.exit(
+    if (
+      !registered_ok &&
+        !isTRUE(.jdv_state$unloading) &&
+        !was_connected &&
+        !had_entries &&
+        identical(.jdv_state$transport_epoch, epoch)
+    ) {
+      try(.jdv_transport_close("register_failed"), silent = TRUE)
+      try(.jdv_transport_housekeeping(), silent = TRUE)
+    },
+    add = TRUE
+  )
   .jdv_assert_active()
   if (!isTRUE(.jdv_state$transport_hello)) {
     .jdv_notify(.jdv_json_encode(.jdv_hello()))
   }
-  # A failure before the view is registered closes a connection that this
-  # call opened, so that no empty session is left behind.
-  fail <- function(error) {
-    if (!isTRUE(.jdv_state$unloading) && !was_connected && !had_entries) {
-      try(.jdv_transport_close("register_failed"), silent = TRUE)
-      .jdv_transport_housekeeping()
-    }
-    stop(error)
-  }
   # An object view does not follow a variable, and saying that it is not
   # followed would be noise unless the caller asked for it.
-  view <- tryCatch(.jdv_display_view(source, display), error = fail)
+  view <- .jdv_display_view(source, display)
   object <- view %in% c("object", "print")
   if (object) {
     found <- NULL
@@ -999,26 +1009,22 @@ jdv_view <- function(
       prepared <- NULL
     }
   }
-  registered <- tryCatch(
-    {
-      if (object && track_given && track) {
-        .jdv_display_untrackable(x, source, display, "'track = TRUE'")
-      }
-      # The source is passed with the original value, which "print" prints.
-      .jdv_register_internal(
-        original,
-        title,
-        mode,
-        collation,
-        tracking = if (!is.null(prepared)) {
-          .jdv_tracking_json(prepared$name, "active")
-        },
-        source = source,
-        display = display
-      )
+  if (object && track_given && track) {
+    .jdv_display_untrackable(x, source, display, "'track = TRUE'")
+  }
+  # The source is passed with the original value, which "print" prints.
+  registered <- .jdv_register_internal(
+    original,
+    title,
+    mode,
+    collation,
+    tracking = if (!is.null(prepared)) {
+      .jdv_tracking_json(prepared$name, "active")
     },
-    error = fail
+    source = source,
+    display = display
   )
+  registered_ok <- TRUE
   .jdv_assert_active()
   messages <- .jdv_queue_take()
   registered_entry <- get(

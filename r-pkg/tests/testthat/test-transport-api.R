@@ -2252,6 +2252,10 @@ local({
   })
 
   test_that("jdv_view applies display before following a variable", {
+    skip_if_not(
+      .jdv_object_print_supported(),
+      "Printed output cannot be captured in this session"
+    )
     host <- lifecycle_host()
     on.exit(host$cleanup(), add = TRUE)
     expect_true(host$wait_ready())
@@ -2293,6 +2297,71 @@ local({
       expect_identical(tree_entry$track_name, "f")
     }
     expect_true(jdv_connection()$connected)
+  })
+
+  test_that("jdv_view reads a named object display without dispatching", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    jdv_connect(
+      host$socket,
+      host = list(view_kinds = c("grid", "tree", "object"))
+    )
+    calls <- 0L
+    methods <- list(
+      print.jdv_view_named = function(x, ...) {
+        calls <<- calls + 1L
+        invisible(x)
+      },
+      format.jdv_view_named = function(x, ...) {
+        calls <<- calls + 1L
+        "named"
+      },
+      jdv_source.jdv_view_named = function(x, ...) {
+        calls <<- calls + 1L
+        NextMethod()
+      }
+    )
+    for (name in names(methods)) {
+      assign(name, methods[[name]], envir = globalenv())
+    }
+    on.exit(rm(list = names(methods), envir = globalenv()), add = TRUE)
+    value <- structure(list(1), class = "jdv_view_named")
+    choices <- c(look = "object")
+    id <- jdv_view(value, display = choices["look"])
+    expect_identical(get(id, envir = .jdv_state$entries)$mode, "object")
+    expect_identical(calls, 0L)
+  })
+
+  test_that("an interrupted print leaves no implicit session", {
+    skip_if_not(
+      .jdv_object_print_supported(),
+      "Printed output cannot be captured in this session"
+    )
+    skip_if_not_installed("rlang")
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    # An implicit connection to a host that declares object views.
+    local_mocked_bindings(
+      .jdv_resolve_endpoint = function(...) {
+        list(address = host$socket, view_kinds = c("grid", "tree", "object"))
+      }
+    )
+    assign(
+      "print.jdv_view_interrupted",
+      function(x, ...) rlang::interrupt(),
+      envir = globalenv()
+    )
+    on.exit(rm("print.jdv_view_interrupted", envir = globalenv()), add = TRUE)
+    value <- structure(list(1), class = "jdv_view_interrupted")
+    interrupted <- tryCatch(
+      jdv_view(value, display = "print"),
+      interrupt = function(condition) "interrupted"
+    )
+    expect_identical(interrupted, "interrupted")
+    expect_identical(jdv_connection()$state, "disconnected")
+    expect_identical(ls(.jdv_state$entries, all.names = TRUE), character())
   })
 
   test_that("a display the viewer does not accept leaves no session", {
