@@ -107,7 +107,9 @@ class RawWebSocket {
     const client = new RawWebSocket(connection);
     const nonce = crypto.getRandomValues(new Uint8Array(16));
     const key = btoa(String.fromCharCode(...nonce));
-    const target = token ? `/ws?token=${encodeURIComponent(token)}` : "/ws";
+    const target = token
+      ? `/ws?token=${encodeURIComponent(token)}&view_kinds=grid,tree,object`
+      : "/ws?view_kinds=grid,tree,object";
     await writeAll(
       connection,
       encoder.encode(
@@ -248,7 +250,7 @@ Deno.test({
         throw new Error(`Unexpected hostile Origin response: ${badOrigin}`);
       }
       const badWebSocketOrigin = await rawHttp(port, {
-        path: "/ws",
+        path: "/ws?view_kinds=grid,tree,object",
         host: `127.0.0.1:${port}`,
         origin: "http://localhost",
         upgrade: true,
@@ -400,7 +402,12 @@ Deno.test({
         throw new Error("Token unexpectedly gated HTTP assets.");
       }
       const port = Number(new URL(server.url).port);
-      for (const path of ["/ws", "/ws?token=incorrect-token-value"]) {
+      for (
+        const path of [
+          "/ws?view_kinds=grid,tree,object",
+          "/ws?token=incorrect-token-value&view_kinds=grid,tree,object",
+        ]
+      ) {
         const response = await rawHttp(port, {
           path,
           host: `127.0.0.1:${port}`,

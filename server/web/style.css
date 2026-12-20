@@ -536,3 +536,31 @@ legend {
 .resource-note {
   padding: 0.3rem 0.25rem;
 }
+
+#object-content {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+  border-radius: 6px;
+  background: color-mix(in srgb, CanvasText 4%, Canvas);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.object-language {
+  padding: 0 0.4rem;
+  border: 1px solid color-mix(in srgb, CanvasText 15%, Canvas);
+  border-radius: 999px;
+}
+
+.object-notice {
+  margin: 0.5rem 0 0;
+}
+
+#object-error {
+  color: #c43b3b;
+}

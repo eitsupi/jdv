@@ -38,6 +38,8 @@ export interface FixtureOptions {
   // Resource Tree handling, and `resource_changes: true` its handling of
   // `resources/subscribe`.
   capabilities?: Json;
+  // Declares hello view_kinds, such as ["grid", "tree", "object"].
+  viewKinds?: string[];
 }
 
 // A node of the fixture Resource Tree.
@@ -333,6 +335,9 @@ export class FixtureProducer {
         ...(this.#options.capabilities
           ? { capabilities: this.#options.capabilities }
           : {}),
+        ...(this.#options.viewKinds
+          ? { view_kinds: this.#options.viewKinds }
+          : {}),
         limits,
       },
     });
@@ -448,6 +453,67 @@ export class FixtureProducer {
       20,
       30,
     ]);
+  }
+
+  /** Requests the host sent for object views, in arrival order. */
+  readonly objectRequests: { view: string; method: string; params: Json }[] =
+    [];
+
+  /**
+   * Opens an object view with the given representations. `view/refresh`
+   * opens the next generation with the representations `refreshed` returns,
+   * and `view/close` closes the view.
+   */
+  openObject(
+    view: string,
+    title: string,
+    representations: unknown,
+    options: { refreshed?: (generation: number) => unknown } = {},
+  ): Json {
+    const descriptor: Json = {
+      view,
+      generation: 1,
+      title,
+      reason: "register",
+      kind: "object",
+      access: "snapshot",
+      encoding: "jdv-json",
+      capabilities: { refresh: options.refreshed !== undefined },
+      representations,
+    };
+    let current = descriptor;
+    this.#notify("view/open", descriptor);
+    this.#setView(view, async (method, params, id) => {
+      this.objectRequests.push({ view, method, params });
+      const generation = Number(params.generation ?? 0);
+      if (method === "view/close") {
+        await this.#reply(id, { view, generation, closed: true });
+      } else if (
+        method === "view/refresh" && options.refreshed &&
+        generation === current.generation
+      ) {
+        const next = generation + 1;
+        current = {
+          ...current,
+          generation: next,
+          reason: "refresh",
+          representations: options.refreshed(next),
+        };
+        this.#notify("view/open", current);
+        await this.#reply(id, {
+          view,
+          previous_generation: generation,
+          generation: next,
+          refreshed: true,
+        });
+      } else {
+        await this.#reply(id, undefined, {
+          code: "unsupported",
+          message: "Object views have no such request.",
+        });
+      }
+    });
+    return descriptor;
   }
 
   /** Sends a response frame, for tests that script resource replies. */

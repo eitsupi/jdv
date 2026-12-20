@@ -74,6 +74,13 @@ When using a custom host cache directory, configure R with the matching
 the same discovery address. On shutdown the server removes the discovery file
 only when it still contains that server's process id and private instance id.
 
+The discovery file also declares the view kinds the browser viewer displays,
+`{"host": {"view_kinds": ["grid", "tree", "object"]}}`, so that an R session
+that selected its address from this file may send object views, such as the
+source of a function. R ignores the declaration when it connects through a TCP
+address, and a session that connects through `JDV_ADDRESS` or an explicit
+address opens such values as trees, as before.
+
 ## Sequential Arrow views
 
 Arrow tables and record batch readers, nanoarrow array streams, and polars data
@@ -125,15 +132,16 @@ forward-only R source cannot fetch it again.
 
 ## Viewer
 
-The viewer lists active producer sessions, grid views, and object trees. Tree
-child values and drillable grid cells can be opened as independent grid or tree
-views; closing a child releases it while keeping its parent available. Grid Open
-buttons are shown only for columns marked `drillable`: unclassed, `AsIs`, or
-`vctrs_list_of` list columns, data-frame columns, and matrix columns. Record
-columns, `POSIXlt`, other classed lists, and atomic columns do not expose cell
-controls. The UI always sends the original R row index after sorting, filtering,
-or paging. The view breadcrumb restores the parent's query, page, and horizontal
-scroll, or its object path and child-page offset.
+The viewer lists active producer sessions, grid views, object trees, and object
+views. Tree child values and drillable grid cells can be opened as independent
+grid, tree, or object views; closing a child releases it while keeping its
+parent available. Grid Open buttons are shown only for columns marked
+`drillable`: unclassed, `AsIs`, or `vctrs_list_of` list columns, data-frame
+columns, and matrix columns. Record columns, `POSIXlt`, other classed lists, and
+atomic columns do not expose cell controls. The UI always sends the original R
+row index after sorting, filtering, or paging. The view breadcrumb restores the
+parent's query, page, and horizontal scroll, or its object path and child-page
+offset.
 
 The Resource Tree explorer of a session that declares
 `capabilities.resource_changes` updates itself. The browser sends
@@ -147,6 +155,18 @@ ranges and the expanded children again, keeps the expansion state, scroll
 position, and hidden setting, and is not retried when it fails. Collapsed nodes
 are fetched when they are next expanded, and a folded explorer panel is
 refreshed when it is opened.
+
+An object view shows text that the producer sent with the view, such as the
+source of a function, and sends no request to display it. The viewer shows the
+first representation it can display and offers a choice between the
+representation types it can display; it displays only `text/plain`, skips other
+media types, and treats an unknown type with plain text like any other. Text is
+inserted as DOM text in a monospaced block, never as HTML. A language hint is
+shown as a label only, and a representation the producer cut short is marked. A
+type picked by the user stays selected when the view is refreshed, while the new
+generation still offers it. An object view whose representations break the
+protocol rules shows an error instead of content. Every object view has a Close
+button in the list.
 
 A child open waiting for R is shown separately from page loading. Snapshot sort,
 filter, and page changes keep working without canceling that original cell
@@ -260,6 +280,27 @@ server's loopback host and port and `Origin` exactly matches the advertised HTTP
 origin. The UI and endpoint use the advertised `127.0.0.1` origin; other origins
 and DNS-rebound host names are rejected. This checks browser origin; it is not
 authentication against other local processes.
+
+A client declares the view kinds it displays in the `view_kinds` query
+parameter, as a comma-separated list such as `/ws?view_kinds=grid,tree,object`.
+The parameter appears once, its names are distinct lowercase tokens, and unknown
+names are ignored. It must include `grid`, `tree`, and `object`, every kind the
+server may deliver, even when no view of that kind is open. The Host, Origin,
+and token checks come first. A client whose declaration is missing, malformed,
+or incomplete, such as a page loaded from an older server, is not attached: it
+receives
+
+```json
+{
+  "type": "error",
+  "code": "reload_required",
+  "message": "This page is out of date. Reload the page to view data from this host."
+}
+```
+
+and the connection is closed with code 4000 and reason `reload_required`, before
+any `welcome`. Its messages are never forwarded. Producer views are kept while
+no client is attached and reach a client that attaches later in its `welcome`.
 
 On connect, a client receives a `welcome` object containing protocol version 1
 and the current producer sessions and cached view descriptors. Later server

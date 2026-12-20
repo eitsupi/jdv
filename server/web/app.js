@@ -52,6 +52,13 @@ import {
 } from "/assets/resource_tree.js";
 import { decodeRows, querySnapshot } from "/assets/jdv_query.js";
 import {
+  isTruncated,
+  languageOf,
+  objectViewState,
+  selectChoice,
+  typeLabel,
+} from "/assets/object_view.js";
+import {
   columnWindow,
   createBrowserTransport,
   fillRemotePage,
@@ -66,6 +73,18 @@ const workspace = $("#workspace");
 const tablesElement = $("#tables");
 const viewer = $("#viewer");
 const treeViewer = $("#tree-viewer");
+const objectViewer = $("#object-viewer");
+const objectTitleElement = $("#object-title");
+const objectMetaElement = $("#object-meta");
+const objectParentReturn = $("#object-parent-return");
+const objectControls = $("#object-controls");
+const objectChoice = $("#object-choice");
+const objectChoiceLabel = $("#object-choice-label");
+const objectType = $("#object-type");
+const objectLanguage = $("#object-language");
+const objectTruncated = $("#object-truncated");
+const objectError = $("#object-error");
+const objectContent = $("#object-content");
 const titleElement = $("#table-title");
 const metaElement = $("#table-meta");
 const sortList = $("#sort-list");
@@ -107,6 +126,8 @@ const sequentialNext = $("#sequential-next");
 const sequentialEarlier = $("#sequential-earlier");
 const sequentialProgress = $("#sequential-progress");
 const sequentialNotice = $("#sequential-notice");
+// The view kinds this page displays, declared to the host when it connects.
+const VIEW_KINDS = ["grid", "tree", "object"];
 const PAGE_SIZE = 200;
 const TREE_PAGE_SIZE = 200;
 const COLUMN_WIDTH = 180;
@@ -130,6 +151,7 @@ const scheme = location.protocol === "https:" ? "wss:" : "ws:";
 const socketUrl = new URL(`${scheme}//${location.host}/ws`);
 const token = new URL(location.href).searchParams.get("token");
 if (token) socketUrl.searchParams.set("token", token);
+socketUrl.searchParams.set("view_kinds", VIEW_KINDS.join(","));
 const socket = new WebSocket(socketUrl);
 socket.binaryType = "arraybuffer";
 const transport = createBrowserTransport(socket, {
@@ -144,17 +166,25 @@ const transport = createBrowserTransport(socket, {
   },
 });
 
-socket.addEventListener("open", () => {
-  setStatus("Connected. Open a table in R with jdv::jdv_view(x).", "connected");
-});
-socket.addEventListener("close", () => {
+// Set when the host refuses this page because it cannot display every view
+// kind the host may deliver; only reloading the page helps.
+let reloadRequired = false;
+const RELOAD_MESSAGE =
+  "This page is out of date. Reload the page to view data from this host.";
+socket.addEventListener("close", (event) => {
   transport.close();
   cancelColumnWindowUpdate();
   if (selected) selected.epoch++;
-  setStatus("Disconnected from the local viewer.", "error");
+  if (event.code === 4000 || reloadRequired) {
+    reloadRequired = true;
+    setStatus(RELOAD_MESSAGE, "error");
+  } else setStatus("Disconnected from the local viewer.", "error");
   viewer.hidden = true;
+  objectViewer.hidden = true;
+  objectContent.textContent = "";
 });
 socket.addEventListener("error", () => {
+  if (reloadRequired) return;
   setStatus("The local viewer connection failed.", "error");
 });
 socket.addEventListener("message", (event) => {
@@ -177,8 +207,17 @@ socket.addEventListener("message", (event) => {
     setStatus("The local viewer sent an invalid message.", "error");
     return;
   }
+  if (message.type === "error" && message.code === "reload_required") {
+    reloadRequired = true;
+    setStatus(RELOAD_MESSAGE, "error");
+    return;
+  }
   transport.handleMessage(message);
   if (message.type === "welcome") {
+    setStatus(
+      "Connected. Open a table in R with jdv::jdv_view(x).",
+      "connected",
+    );
     streamCacheCapability = validStreamCacheCapability(
       message.capabilities?.stream_cache,
     );
@@ -242,6 +281,8 @@ socket.addEventListener("message", (event) => {
         } else {
           selected.returnTree = null;
           treeReturn.hidden = true;
+          objectParentReturn.hidden = true;
+          renderViewBreadcrumbs();
         }
       }
     }
@@ -320,6 +361,12 @@ treeAttributes.addEventListener("change", () => {
   if (selected?.kind === "tree") loadTreeChildren(selected, 0);
 });
 treeReturn.addEventListener("click", returnToTree);
+objectParentReturn.addEventListener("click", returnToTree);
+objectChoice.addEventListener("change", () => {
+  if (selected?.kind !== "object") return;
+  selected.userType = objectChoice.value;
+  renderObject(selected);
+});
 treeParentReturn.addEventListener("click", returnToTree);
 globalThis.addEventListener("resize", updateColumnScrollExtent);
 new ResizeObserver(scheduleColumnWindow).observe(viewport);
@@ -373,6 +420,10 @@ function addTable(session, message) {
           .generation === selected.returnTree.descriptor.generation
     ? selected.returnTree
     : null;
+  // A type the user picked stays selected in the new generation.
+  const keptType = replaceSelected && selected.kind === "object"
+    ? selected.userType
+    : null;
   if (replaceSelected) closeSelectedTable();
   knownTables.set(key, {
     session,
@@ -391,7 +442,9 @@ function addTable(session, message) {
     tableWaiters.delete(key);
     for (const wake of waiters) wake();
   }
-  if (replaceSelected) openView(session, descriptor, keptReturn);
+  if (replaceSelected) {
+    openView(session, descriptor, keptReturn, null, keptType);
+  }
 }
 
 // A child view is registered from the producer's view/open notification, which precedes
@@ -573,6 +626,11 @@ function viewSupport(descriptor) {
   }
   if (descriptor.kind === "grid") {
     return supportsGridView(descriptor, capabilities);
+  }
+  if (descriptor.kind === "object") {
+    // An object view with invalid representations can still be opened, to
+    // show that it cannot be displayed.
+    return objectViewState(descriptor).status !== "unsupported";
   }
   return false;
 }
@@ -759,12 +817,16 @@ function renderLists() {
   for (const { session, descriptor } of knownTables.values()) {
     const item = document.createElement("article");
     const heading = document.createElement("h3");
+    const isObjectLike = descriptor.kind === "tree" ||
+      descriptor.kind === "object";
     heading.textContent = descriptor.title ??
-      (descriptor.kind === "tree" ? "Untitled object" : "Untitled table");
+      (isObjectLike ? "Untitled object" : "Untitled table");
     const detail = document.createElement("p");
     detail.className = "muted";
     detail.textContent = descriptor.kind === "tree"
       ? `Object tree · ${treeDescriptorText(descriptor)} · ${session}`
+      : descriptor.kind === "object"
+      ? `Object view · ${objectDescriptorText(descriptor)} · ${session}`
       : `${countLabel(descriptor.nrow, "row")} · ${
         countLabel(descriptor.ncol, "column")
       } · ${session}`;
@@ -772,7 +834,7 @@ function renderLists() {
     button.type = "button";
     const support = viewSupport(descriptor);
     button.textContent = support
-      ? descriptor.kind === "tree" ? "Open object" : "Open view"
+      ? isObjectLike ? "Open object" : "Open view"
       : "Unsupported view";
     button.disabled = !support;
     if (support) {
@@ -809,8 +871,11 @@ function renderLists() {
         item.append(track);
       }
     }
+    // Every object view can be closed here, including one that cannot be
+    // displayed.
     if (
       typeof descriptor.parent === "string" ||
+      descriptor.kind === "object" ||
       resourceViews.has(session, descriptor.view)
     ) {
       const close = document.createElement("button");
@@ -834,9 +899,19 @@ function renderLists() {
   }
 }
 
-function openView(session, descriptor, returnTree = null, restored = null) {
+function openView(
+  session,
+  descriptor,
+  returnTree = null,
+  restored = null,
+  keptType = null,
+) {
   if (!viewSupport(descriptor)) {
     setStatus("This view format is not supported by this viewer.", "error");
+    return;
+  }
+  if (descriptor.kind === "object") {
+    openObject(session, descriptor, returnTree, restored?.userType ?? keptType);
     return;
   }
   if (descriptor.kind === "tree") {
@@ -946,6 +1021,10 @@ function closeSelectedTable() {
   selected = null;
   viewer.hidden = true;
   treeViewer.hidden = true;
+  objectViewer.hidden = true;
+  objectChoice.replaceChildren();
+  objectContent.textContent = "";
+  objectParentReturn.hidden = true;
   treeReturn.hidden = true;
   treeParentReturn.hidden = true;
   gridRefresh.hidden = true;
@@ -961,6 +1040,82 @@ function treeDescriptorText(descriptor) {
   const type = typeof descriptor.type === "string" ? descriptor.type : "";
   if (classes && type) return `${classes} (${type})`;
   return classes || type || "unknown class";
+}
+
+function objectDescriptorText(descriptor) {
+  const state = objectViewState(descriptor);
+  if (state.status !== "displayable") return "cannot be displayed";
+  return state.choices.map((choice) => typeLabel(choice.type)).join(", ");
+}
+
+// Shows an object view. Its descriptor carries every representation, so this
+// sends no request.
+function openObject(session, descriptor, returnTree = null, userType = null) {
+  closeSelectedTable();
+  selected = {
+    kind: "object",
+    session,
+    descriptor,
+    activeRequestIds: new Set(),
+    queryRequestIds: new Set(),
+    epoch: 0,
+    returnTree,
+    // The type the user picked, kept across generations; null for the default.
+    userType,
+  };
+  updateRefreshControls();
+  renderViewBreadcrumbs();
+  viewer.hidden = true;
+  treeViewer.hidden = true;
+  objectViewer.hidden = false;
+  objectParentReturn.hidden = returnTree === null;
+  renderObject(selected);
+}
+
+function renderObject(state) {
+  const descriptor = state.descriptor;
+  objectTitleElement.textContent = descriptor.title ?? "Untitled object";
+  objectMetaElement.textContent = `Object view · ${state.session}`;
+  objectChoice.replaceChildren();
+  objectContent.textContent = "";
+  objectLanguage.textContent = "";
+  objectLanguage.hidden = true;
+  objectTruncated.hidden = true;
+  delete objectContent.dataset.type;
+  const view = objectViewState(descriptor);
+  if (view.status !== "displayable") {
+    objectControls.hidden = true;
+    objectContent.hidden = true;
+    objectError.hidden = false;
+    objectError.textContent =
+      `This object view cannot be displayed: ${view.problem}.`;
+    return;
+  }
+  objectError.hidden = true;
+  objectError.textContent = "";
+  objectControls.hidden = false;
+  objectContent.hidden = false;
+  const choice = selectChoice(view.choices, state.userType);
+  for (const item of view.choices) {
+    const option = document.createElement("option");
+    option.value = item.type;
+    option.textContent = typeLabel(item.type);
+    option.selected = item === choice;
+    objectChoice.append(option);
+  }
+  const several = view.choices.length > 1;
+  objectChoice.hidden = !several;
+  objectChoiceLabel.hidden = !several;
+  objectType.hidden = several;
+  objectType.textContent = several ? "" : typeLabel(choice.type);
+  const language = languageOf(choice);
+  if (language !== null) {
+    objectLanguage.hidden = false;
+    objectLanguage.textContent = language;
+  }
+  objectTruncated.hidden = !isTruncated(choice);
+  objectContent.dataset.type = choice.type;
+  objectContent.textContent = choice.data;
 }
 
 function openTree(session, descriptor, returnTree = null) {

@@ -2,7 +2,9 @@ import type { Page } from "@astral/astral";
 import {
   clickButton,
   collectPageErrors,
+  evaluate,
   evaluateElement,
+  selectOption,
   text,
   texts,
   waitFor,
@@ -203,6 +205,278 @@ Deno.test({
         assertEquals(
           await text(page, '.tabulator-row [tabulator-field="c0"]'),
           "10",
+        );
+      });
+
+      assertEquals(pageErrors, []);
+    } finally {
+      await finishIntegrationCleanup([
+        () => page?.close(),
+        () => owned?.close(),
+        () => harness.close(),
+      ]);
+    }
+  },
+});
+
+type ObjectDocument = {
+  querySelector(selector: string): {
+    textContent: string | null;
+    hidden: boolean;
+    childElementCount: number;
+    value?: string;
+  } | null;
+  querySelectorAll(selector: string): { textContent: string | null }[];
+};
+
+function objectState() {
+  const document = (globalThis as unknown as { document: ObjectDocument })
+    .document;
+  const get = (selector: string) => document.querySelector(selector);
+  return {
+    viewerHidden: get("#object-viewer")?.hidden ?? null,
+    title: get("#object-title")?.textContent ?? null,
+    content: get("#object-content")?.textContent ?? null,
+    contentHidden: get("#object-content")?.hidden ?? null,
+    contentElements: get("#object-content")?.childElementCount ?? null,
+    choices: Array.from(document.querySelectorAll("#object-choice option"))
+      .map((option) => option.textContent),
+    choiceHidden: get("#object-choice")?.hidden ?? null,
+    choice: get("#object-choice")?.value ?? null,
+    type: get("#object-type")?.hidden ? null : get("#object-type")?.textContent,
+    language: get("#object-language")?.hidden
+      ? null
+      : get("#object-language")?.textContent,
+    truncated: get("#object-truncated")?.hidden === false,
+    error: get("#object-error")?.hidden
+      ? null
+      : get("#object-error")?.textContent,
+    injected: (globalThis as unknown as { __jdvInjected?: number })
+      .__jdvInjected ?? null,
+  };
+}
+
+Deno.test({
+  name: "non-R producer object views render as text, switch, and close",
+  sanitizeOps: false,
+  sanitizeResources: false,
+  fn: async () => {
+    const harness = await NonRProducerHarness.start({
+      viewKinds: ["grid", "tree", "object"],
+    });
+    let owned: Awaited<ReturnType<typeof launchOwnedBrowser>> | undefined;
+    let page: Page | undefined;
+    const pageErrors: string[] = [];
+    const markup =
+      '<b>bold</b><img src=x onerror="globalThis.__jdvInjected = 1">' +
+      "<script>globalThis.__jdvInjected = 2</script>";
+
+    try {
+      harness.producer.openObject("fixture-object", "Fixture function", [
+        // A media type the viewer does not display is skipped, whatever its
+        // data is.
+        { type: "acme.chart", media_type: "image/png", data: { any: true } },
+        { type: "acme.note", media_type: "text/plain", data: markup },
+        {
+          type: "jdv.source",
+          media_type: "text/plain",
+          data: "function(x) {\n  x + 1\n}",
+          metadata: { language: "r" },
+        },
+        {
+          type: "jdv.text",
+          media_type: "text/plain",
+          data: "first lines",
+          metadata: { truncated: true },
+        },
+      ], {
+        refreshed: (generation) =>
+          generation === 2
+            ? [
+              { type: "jdv.source", media_type: "text/plain", data: "v2" },
+              { type: "jdv.text", media_type: "text/plain", data: "text v2" },
+            ]
+            : [{ type: "jdv.source", media_type: "text/plain", data: "v3" }],
+      });
+      harness.producer.openObject("fixture-invalid", "Invalid object", [
+        { type: "acme.chart", media_type: "image/png", data: "" },
+      ]);
+      owned = await launchOwnedBrowser({
+        path: browserExecutable,
+        args: ["--no-sandbox"],
+        ...(browserLibraryPath
+          ? {
+            env: {
+              ...Deno.env.toObject(),
+              LD_LIBRARY_PATH: browserLibraryPath,
+            },
+          }
+          : {}),
+      });
+      const browser = owned.browser;
+      await phase("non-R object view test body", async () => {
+        page = await browser.newPage("about:blank", { waitUntil: "none" });
+        collectPageErrors(page, pageErrors);
+        await phase(
+          "navigate to non-R fixture",
+          () => page!.goto(harness.url, { waitUntil: "load" }),
+          25_000,
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelectorAll("#tables article").length === 2;
+        });
+        assertEquals(await texts(page, "#tables article p"), [
+          "Object view · acme.note, Source, Text · fixture.python:compat-1",
+          "Object view · cannot be displayed · fixture.python:compat-1",
+        ]);
+
+        await clickButton(
+          page,
+          "Open object",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-title")?.textContent ===
+            "Fixture function";
+        });
+        // The first displayable representation is shown as text: the markup
+        // creates no element and runs nothing.
+        assertEquals(await evaluate(page, objectState), {
+          viewerHidden: false,
+          title: "Fixture function",
+          content: markup,
+          contentHidden: false,
+          contentElements: 0,
+          choices: ["acme.note", "Source", "Text"],
+          choiceHidden: false,
+          choice: "acme.note",
+          type: null,
+          language: null,
+          truncated: false,
+          error: null,
+          injected: null,
+        });
+
+        await selectOption(page, "#object-choice", "jdv.source");
+        const source = await evaluate(page, objectState);
+        assertEquals(
+          [source.content, source.language, source.truncated],
+          ["function(x) {\n  x + 1\n}", "r", false],
+        );
+        await selectOption(page, "#object-choice", "jdv.text");
+        const text = await evaluate(page, objectState);
+        assertEquals(
+          [text.content, text.language, text.truncated],
+          ["first lines", null, true],
+        );
+        // Showing and switching sent no request to the producer.
+        assertEquals(harness.producer.objectRequests, []);
+
+        // A refresh keeps the type the user picked while it is offered.
+        await clickButton(
+          page,
+          "Refresh",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-content")?.textContent ===
+            "text v2";
+        });
+        const refreshed = await evaluate(page, objectState);
+        assertEquals(
+          [refreshed.choices, refreshed.choice, refreshed.truncated],
+          [["Source", "Text"], "jdv.text", false],
+        );
+        // When it is gone, the new default is shown and the single type is
+        // labelled without a selector.
+        await clickButton(
+          page,
+          "Refresh",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-content")?.textContent ===
+            "v3";
+        });
+        const single = await evaluate(page, objectState);
+        assertEquals(
+          [single.choiceHidden, single.type, single.language],
+          [true, "Source", null],
+        );
+
+        // An invalid descriptor shows an error instead of content.
+        await clickButton(
+          page,
+          "Open object",
+          "#tables article",
+          0,
+          "Invalid object",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-title")?.textContent ===
+            "Invalid object";
+        });
+        const invalid = await evaluate(page, objectState);
+        assertEquals(
+          [invalid.error, invalid.content, invalid.contentHidden],
+          [
+            "This object view cannot be displayed: no representation is plain text.",
+            "",
+            true,
+          ],
+        );
+        // Both can be closed from the list, which removes them.
+        await clickButton(
+          page,
+          "Close view",
+          "#tables article",
+          0,
+          "Invalid object",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelectorAll("#tables article").length === 1;
+        });
+        assertEquals((await evaluate(page, objectState)).viewerHidden, true);
+        await clickButton(
+          page,
+          "Close view",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelectorAll("#tables article").length === 0;
+        });
+        assertEquals(
+          harness.producer.objectRequests.map((request) =>
+            `${request.view} ${request.method} ${request.params.generation}`
+          ),
+          [
+            "fixture-object view/refresh 1",
+            "fixture-object view/refresh 2",
+            "fixture-invalid view/close 1",
+            "fixture-object view/close 3",
+          ],
         );
       });
 
