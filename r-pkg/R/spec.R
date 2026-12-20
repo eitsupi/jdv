@@ -1775,7 +1775,7 @@
 #' | ---------- | ---------------------------------------------------------------------------------------------------------------- |
 #' | `"auto"`   | The view chosen by the table below. This is the default, and omitting the parameter has the same effect.         |
 #' | `"tree"`   | A tree view. A value that opens as a grid, including a sequential one, returns `unsupported`.                    |
-#' | `"object"` | An object view with built-in representations, which call no R method defined for the value and no code of an ALTREP class. |
+#' | `"object"` | An object view with built-in representations, which dispatch no R method on the value and read no element of an ALTREP constant in its code. |
 #' | `"print"`  | An object view with the output of [print()], or of [methods::show()] for an S4 object, run once for this request. A sequential source returns `unsupported`. |
 #'
 #' `"object"` and `"print"` differ in what they run. `"object"` builds the
@@ -1824,15 +1824,16 @@
 #' constant whose data an ALTREP class computes (reading it would run that
 #' class's code), or it cannot be inspected safely or within the producer's
 #' internal bounds, the code is not deparsed: the representation is one
-#' `jdv.text` describing the type of the value and why its code is omitted.
-#' These bounds are not part of the protocol. Code written in source does not
-#' hold such constants: a range such as `1:10` is a call there, not a value. The description of a type gives the type from [typeof()], and
-#' adds the class attribute, stored length, and `dim` attribute only when they
-#' can be read without calling a method and with bounded work; otherwise it
-#' gives the type alone. A stored length is not a row count or the number of
-#' rows left in a stream. For an explicit `"object"` display, the producer
-#' inspects the original value without calling a source adapter, and does not
-#' create, advance, take ownership of, or close a stream.
+#' `jdv.text` describing the type of the value and why its code was not
+#' inspected. These bounds are not part of the protocol. Code written in source
+#' does not hold such constants: a range such as `1:10` is a call there, not a
+#' value. The description of a type gives the type from [typeof()], and adds the
+#' class attribute, stored length, and `dim` attribute only when they can be
+#' read without calling a method and with bounded work; otherwise it gives the
+#' type alone. A stored length is not a row count or the number of rows left in
+#' a stream. For an explicit `"object"` display, the producer inspects the
+#' original value without calling a source adapter, and does not create,
+#' advance, take ownership of, or close a stream.
 #'
 #' The text of all representations together is limited to 1 MiB of UTF-8, and
 #' the `view/open` notification and the response of `resources/open` or

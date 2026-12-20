@@ -1722,7 +1722,7 @@ The \code{display} argument of \code{\link[=jdv_view]{jdv_view()}} and \code{\li
    \code{display} \tab Opens \cr
    \code{"auto"} \tab The view chosen by the table below. This is the default, and omitting the parameter has the same effect. \cr
    \code{"tree"} \tab A tree view. A value that opens as a grid, including a sequential one, returns \code{unsupported}. \cr
-   \code{"object"} \tab An object view with built-in representations, which call no R method defined for the value and no code of an ALTREP class. \cr
+   \code{"object"} \tab An object view with built-in representations, which dispatch no R method on the value and read no element of an ALTREP constant in its code. \cr
    \code{"print"} \tab An object view with the output of \code{\link[=print]{print()}}, or of \code{\link[methods:show]{methods::show()}} for an S4 object, run once for this request. A sequential source returns \code{unsupported}. \cr
 }
 
@@ -1773,15 +1773,16 @@ without following environments or forcing promises. When the code holds a
 constant whose data an ALTREP class computes (reading it would run that
 class's code), or it cannot be inspected safely or within the producer's
 internal bounds, the code is not deparsed: the representation is one
-\code{jdv.text} describing the type of the value and why its code is omitted.
-These bounds are not part of the protocol. Code written in source does not
-hold such constants: a range such as \code{1:10} is a call there, not a value. The description of a type gives the type from \code{\link[=typeof]{typeof()}}, and
-adds the class attribute, stored length, and \code{dim} attribute only when they
-can be read without calling a method and with bounded work; otherwise it
-gives the type alone. A stored length is not a row count or the number of
-rows left in a stream. For an explicit \code{"object"} display, the producer
-inspects the original value without calling a source adapter, and does not
-create, advance, take ownership of, or close a stream.
+\code{jdv.text} describing the type of the value and why its code was not
+inspected. These bounds are not part of the protocol. Code written in source
+does not hold such constants: a range such as \code{1:10} is a call there, not a
+value. The description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the
+class attribute, stored length, and \code{dim} attribute only when they can be
+read without calling a method and with bounded work; otherwise it gives the
+type alone. A stored length is not a row count or the number of rows left in
+a stream. For an explicit \code{"object"} display, the producer inspects the
+original value without calling a source adapter, and does not create,
+advance, take ownership of, or close a stream.
 
 The text of all representations together is limited to 1 MiB of UTF-8, and
 the \code{view/open} notification and the response of \code{resources/open} or
