@@ -236,6 +236,27 @@ async function treeActionSnapshot(
   );
 }
 
+// Waits until the tree has rendered the page it was loading. A click must not
+// be aimed before then: the rendered page can change the height of the
+// document, which moves a scrolled page and makes a click computed earlier
+// land beside its target.
+async function waitForTreePage(
+  page: Page,
+  expected: { breadcrumbButtons: number; childCount: number },
+) {
+  await waitFor(
+    page,
+    (args: { breadcrumbButtons: number; childCount: number }) =>
+      document.querySelector("#status")?.getAttribute("data-state") ===
+        "connected" &&
+      document.querySelectorAll("#tree-breadcrumb [data-tree-depth]")
+          .length === args.breadcrumbButtons &&
+      document.querySelectorAll("#tree-child-list > li").length ===
+        args.childCount,
+    expected,
+  );
+}
+
 async function clickReadyTreeAction(
   page: Page,
   selector: string,
@@ -955,6 +976,10 @@ Deno.test({
             );
             await click(page, "#tree-return");
             await page.waitForSelector("#tree-viewer:not([hidden])");
+            await waitForTreePage(page, {
+              breadcrumbButtons: 1,
+              childCount: 1,
+            });
             await click(page, '#tree-breadcrumb [data-tree-depth="0"]');
             await waitFor(
               page,
@@ -973,6 +998,12 @@ Deno.test({
                 document.querySelector("#tree-breadcrumb")?.textContent
                   ?.includes("unnamed") === true,
             );
+            // Until the two unnamed children replace the sixteen rows of the
+            // root, the breadcrumb may still move.
+            await waitForTreePage(page, {
+              breadcrumbButtons: 1,
+              childCount: 2,
+            });
             await click(page, '#tree-breadcrumb [data-tree-depth="0"]');
             await clickReadyTreeAction(
               page,
