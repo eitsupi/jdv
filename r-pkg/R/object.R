@@ -141,6 +141,15 @@
 # data an ALTREP class computes, or "limit" when it is too large or deep to
 # inspect, or holds something that is not safe to inspect.
 .jdv_object_scan <- function(x) {
+  if (identical(typeof(x), "closure")) {
+    # What deparse() prints of a closure: its formals, its body (the code even
+    # when the function is compiled), and its attributes other than the source
+    # reference. formals() and body() read them without dispatching, on every
+    # R version.
+    attributes <- attributes(x)
+    attributes$srcref <- NULL
+    x <- list(formals(x), body(x), attributes)
+  }
   .Call(C_jdv_object_scan, x, as.numeric(.jdv_object_scan_limits))
 }
 
