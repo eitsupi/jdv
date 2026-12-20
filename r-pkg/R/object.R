@@ -297,11 +297,17 @@
 
 # Cut `text` to at most `bytes` UTF-8 bytes at a complete character, at the
 # last line break when one is in the last quarter.
-.jdv_object_cut <- function(text, bytes) {
+.jdv_object_cut <- function(text, bytes, newline = TRUE) {
   if (nchar(text, type = "bytes") <= bytes) {
     return(text)
   }
-  raw <- charToRaw(text)
+  .jdv_object_cut_raw(charToRaw(text), bytes, newline)
+}
+
+# The UTF-8 bytes `raw` of a text longer than `bytes`, cut as .jdv_object_cut()
+# does. Without `newline`, only complete characters are kept, so a longer cut
+# never gives a shorter text.
+.jdv_object_cut_raw <- function(raw, bytes, newline = TRUE) {
   end <- max(0L, as.integer(floor(bytes)))
   # When the first byte left out continues a character, leave out that whole
   # character.
@@ -312,15 +318,17 @@
     # The byte that starts the character left out.
     end <- end - (bitwAnd(as.integer(raw[[end + 1L]]), 0xC0L) == 0x80L)
   }
-  raw <- raw[seq_len(end)]
-  newlines <- which(raw == as.raw(10L))
-  if (length(newlines)) {
-    last <- newlines[[length(newlines)]]
-    if (last >= 0.75 * end) {
-      raw <- raw[seq_len(last - 1L)]
+  kept <- raw[seq_len(end)]
+  if (newline) {
+    newlines <- which(kept == as.raw(10L))
+    if (length(newlines)) {
+      last <- newlines[[length(newlines)]]
+      if (last >= 0.75 * end && last > 1L) {
+        kept <- kept[seq_len(last - 1L)]
+      }
     }
   }
-  out <- rawToChar(raw)
+  out <- rawToChar(kept)
   Encoding(out) <- "UTF-8"
   out
 }
@@ -440,13 +448,8 @@
       reason,
       representations
     )
-    # Escaping can take six bytes for one byte of text.
     open <- tryCatch(
-      .jdv_json_encode(
-        descriptor,
-        limit,
-        work_limit = max(.jdv_page_work_bytes(), 8 * limit)
-      ),
+      .jdv_json_encode(descriptor, limit, work_limit = .jdv_page_work_bytes()),
       jdv_error_limit_exceeded = function(error) NULL
     )
     if (is.null(open)) {
@@ -469,34 +472,55 @@
     representations <- representations[-length(representations)]
   }
   # The escaped size of text is not proportional to its bytes, so search for
-  # the longest prefix that fits.
+  # the longest prefix of complete characters that fits. A longer prefix never
+  # encodes shorter, which the search needs; a near line break is preferred
+  # only once the prefix is found.
   first <- representations[[1L]]
+  raw <- charToRaw(first$data)
+  with_text <- function(text) {
+    candidate <- representations
+    candidate[[1L]]$data <- text
+    candidate[[1L]]$metadata$truncated <- TRUE
+    candidate
+  }
   low <- 1
-  high <- nchar(first$data, type = "bytes") - 1
+  high <- length(raw) - 1
   best <- NULL
   while (low <= high) {
     middle <- (low + high) %/% 2
-    candidate <- representations
-    candidate[[1L]] <- .jdv_object_truncate(first, middle)
-    built <- if (nzchar(candidate[[1L]]$data)) build(candidate) else NULL
+    text <- .jdv_object_cut_raw(raw, middle, newline = FALSE)
+    if (!nzchar(text)) {
+      # Not even one character yet: a longer prefix may fit.
+      low <- middle + 1
+      next
+    }
+    built <- build(with_text(text))
     if (is.null(built)) {
       high <- middle - 1
     } else {
-      best <- built
+      best <- list(built = built, bytes = middle)
       low <- middle + 1
     }
   }
   if (is.null(best)) {
     .jdv_object_too_large()
   }
-  best
+  # A shorter prefix fits as well.
+  text <- .jdv_object_cut_raw(raw, best$bytes, newline = TRUE)
+  if (nzchar(text)) {
+    built <- build(with_text(text))
+    if (!is.null(built)) {
+      return(built)
+    }
+  }
+  best$built
 }
 
 # Make the response that opens an object view fit the message limit as well
 # as its view/open notification, rebuilding both from the representations
 # when the response envelope (its id and warnings) is larger than that of the
 # notification.
-.jdv_object_response <- function(response, rebuild) {
+.jdv_object_response <- function(response, rebuild, open) {
   skeleton <- response
   skeleton$result <- jdv_json_object()
   bytes <- function(x) {
@@ -504,6 +528,11 @@
   }
   reserve <- bytes(skeleton) -
     bytes(list(method = "view/open", params = jdv_json_object()))
+  if (
+    nchar(open, type = "bytes") + max(0, reserve) <= .jdv_object_message_limit()
+  ) {
+    return(list(response = response, open = open))
+  }
   rebuilt <- rebuild(max(0, reserve))
   response$result <- rebuilt$descriptor$params
   list(response = response, open = rebuilt$open)

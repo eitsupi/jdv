@@ -2231,7 +2231,7 @@ jdv_rpc_response <- function(request) {
   prepared <- NULL
   if (!is.null(child_rebuild) && !inherits(result, "error")) {
     prepared <- tryCatch(
-      .jdv_object_response(response, child_rebuild),
+      .jdv_object_response(response, child_rebuild, child_open),
       error = function(e) e
     )
     if (!inherits(prepared, "error")) {

@@ -372,6 +372,82 @@ local({
     expect_gt(size, 1024^2 - 64)
   })
 
+  test_that("the prefix search finds a first character that fits", {
+    encode <- function(text, truncated = FALSE, reserve = 0) {
+      .jdv_object_encode(
+        "v",
+        1,
+        NULL,
+        NULL,
+        list(type = "closure"),
+        "register",
+        list(.jdv_object_representation(
+          "jdv.source",
+          text,
+          truncated = truncated
+        )),
+        reserve
+      )
+    }
+    emoji <- "\U0001F600"
+    one <- nchar(encode(emoji, truncated = TRUE)$open, type = "bytes")
+    reserve <- .jdv_object_message_limit() - one
+    fitted <- encode(paste0(emoji, strrep("\001", 3)), reserve = reserve)
+    expect_identical(fitted$representations[[1L]]$data, emoji)
+    expect_true(fitted$representations[[1L]]$metadata$truncated)
+    # A line break is preferred only once the prefix is found, and never
+    # leaves the text empty.
+    fitted <- encode(
+      paste0("\n", emoji, strrep("\001", 3)),
+      reserve = reserve - 6
+    )
+    expect_true(nzchar(fitted$representations[[1L]]$data))
+  })
+
+  test_that("object views stay within an explicit work budget", {
+    object_session()
+    old <- options(jdv.max_work_bytes = 8192)
+    on.exit(options(old), add = TRUE)
+    long <- .jdv_object_representation("jdv.source", strrep("a", 100000))
+    encoded <- .jdv_object_encode(
+      "v",
+      1,
+      NULL,
+      NULL,
+      list(type = "closure"),
+      "register",
+      list(long)
+    )
+    expect_true(encoded$representations[[1L]]$metadata$truncated)
+    # The budget is not raised: the same descriptor encodes within it.
+    expect_identical(.jdv_json_encode(encoded$descriptor), encoded$open)
+    body <- paste(rep(strrep("x", 99), 100), collapse = "\n")
+    big <- source_text(paste0("function() {\n", body, "\n}"))
+    registered <- jdv_register(big)
+    open <- jdv_notifications()
+    expect_lte(nchar(open, type = "bytes"), 8192)
+    jdv_close(registered$id)
+    jdv_notifications()
+    # A budget too small for any descriptor opens nothing.
+    options(jdv.max_work_bytes = 1024)
+    expect_error(jdv_register(big), class = "jdv_error_limit_exceeded")
+    expect_identical(jdv_notifications(), character())
+  })
+
+  test_that("source that cannot be read safely is deparsed", {
+    local_mocked_bindings(
+      .jdv_object_stored = function(env, name) {
+        list(status = "opaque", value = NULL)
+      }
+    )
+    f <- source_text("function(x) {\n  x # kept comment\n}")
+    expect_null(.jdv_object_srcref_text(f))
+    expect_identical(
+      .jdv_object_builtin(f)[[1L]]$data,
+      paste(deparse(f), collapse = "\n")
+    )
+  })
+
   test_that("large text is truncated to the text and message limits", {
     object_session()
     body <- paste(rep(strrep("x", 99), 20000), collapse = "\n")
@@ -511,26 +587,35 @@ local({
     parent <- jdv_register(list(f = big))
     res_assign(jdvres_big = big)
     jdv_notifications()
-    requests <- list(
-      function() {
-        jdv_rpc(.jdv_json_encode(list(
-          id = 1,
-          method = "object/open",
-          params = list(
-            view = parent$id,
-            generation = parent$generation,
-            path = list(list(type = "index", index = 1))
-          )
-        )))
-      },
-      function() {
-        jdv_rpc(.jdv_json_encode(list(
-          id = 2,
-          method = "resources/open",
-          params = list(node = "b:jdvres_big")
-        )))
-      }
-    )
+    requests <- list(function() {
+      jdv_rpc(.jdv_json_encode(list(
+        id = 1,
+        method = "object/open",
+        params = list(
+          view = parent$id,
+          generation = parent$generation,
+          path = list(list(type = "index", index = 1))
+        )
+      )))
+    })
+    open_resource <- function() {
+      jdv_rpc(.jdv_json_encode(list(
+        id = 2,
+        method = "resources/open",
+        params = list(node = "b:jdvres_big")
+      )))
+    }
+    # Before R 4.6.0 a binding of the global environment cannot be read
+    # without evaluating it, so resources/open opens nothing.
+    if (.jdv_track_supported()) {
+      requests <- c(requests, open_resource)
+    } else {
+      expect_identical(
+        .jdv_json_parse(open_resource())$error$code,
+        "unavailable"
+      )
+      expect_identical(jdv_notifications(), character())
+    }
     for (request in requests) {
       opened <- open_with_warnings(request)
       expect_lte(nchar(opened$raw, type = "bytes"), 128 * 1024)
@@ -575,6 +660,7 @@ local({
   })
 
   test_that("resources/open opens a function as an untracked object view", {
+    skip_if_not(.jdv_track_supported(), "Bindings are read safely on R 4.6.0+")
     object_session()
     res_assign(jdvres_fun = function(x) x + 1)
     opened <- res_rpc("resources/open", list(node = "b:jdvres_fun"))
