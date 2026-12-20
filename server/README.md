@@ -77,9 +77,10 @@ only when it still contains that server's process id and private instance id.
 The discovery file also declares the view kinds the browser viewer displays,
 `{"host": {"view_kinds": ["grid", "tree", "object"]}}`, so that an R session
 that selected its address from this file may send object views, such as the
-source of a function. R ignores the declaration when it connects through a TCP
-address, and a session that connects through `JDV_ADDRESS` or an explicit
-address opens such values as trees, as before.
+source of a function. R ignores the discovery declaration for TCP addresses.
+When R connects with `JDV_ADDRESS` or another explicit address, use the `host`
+argument of `jdv_connect()` to declare support for object views; otherwise R
+opens such values as trees, as before.
 
 ## Sequential Arrow views
 
@@ -283,12 +284,13 @@ authentication against other local processes.
 
 A client declares the view kinds it displays in the `view_kinds` query
 parameter, as a comma-separated list such as `/ws?view_kinds=grid,tree,object`.
-The parameter appears once, its names are distinct lowercase tokens, and unknown
-names are ignored. It must include `grid`, `tree`, and `object`, every kind the
-server may deliver, even when no view of that kind is open. The Host, Origin,
-and token checks come first. A client whose declaration is missing, malformed,
-or incomplete, such as a page loaded from an older server, is not attached: it
-receives
+The parameter appears once and lists at most 16 distinct names; each name is 1
+to 64 characters, starts with a lowercase letter, and continues with lowercase
+letters, digits, `_`, or `-`. Unknown names are ignored. It must include `grid`,
+`tree`, and `object`, every kind the server may deliver, even when no view of
+that kind is open. The Host, Origin, and token checks come first. A client whose
+declaration is missing, malformed, or incomplete, such as a page loaded from an
+older server, is not attached: it receives
 
 ```json
 {
@@ -302,11 +304,12 @@ and the connection is closed with code 4000 and reason `reload_required`, before
 any `welcome`. Its messages are never forwarded. Producer views are kept while
 no client is attached and reach a client that attaches later in its `welcome`.
 
-On connect, a client receives a `welcome` object containing protocol version 1
-and the current producer sessions and cached view descriptors. Later server
-events use `session/open`, `session/closed`, `view/open`, `view/closed`, and
-`notification` message types. A `view/open` message preserves the original R
-protocol message, including the complete `data` payload for Snapshot views.
+On successful attachment, a client receives a `welcome` object containing
+protocol version 1 and the current producer sessions and cached view
+descriptors. Later server events use `session/open`, `session/closed`,
+`view/open`, `view/closed`, and `notification` message types. A `view/open`
+message preserves the original R protocol message, including the complete `data`
+payload for Snapshot views.
 
 Send requests with a unique string id per WebSocket client and session:
 

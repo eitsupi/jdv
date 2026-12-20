@@ -248,6 +248,9 @@ function objectState() {
       ? null
       : get("#object-language")?.textContent,
     truncated: get("#object-truncated")?.hidden === false,
+    controlsDisplay: (globalThis as unknown as {
+      getComputedStyle(element: unknown): { display: string };
+    }).getComputedStyle(get("#object-controls")).display,
     error: get("#object-error")?.hidden
       ? null
       : get("#object-error")?.textContent,
@@ -291,12 +294,20 @@ Deno.test({
         },
       ], {
         refreshed: (generation) =>
-          generation === 2
-            ? [
-              { type: "jdv.source", media_type: "text/plain", data: "v2" },
-              { type: "jdv.text", media_type: "text/plain", data: "text v2" },
-            ]
-            : [{ type: "jdv.source", media_type: "text/plain", data: "v3" }],
+          generation === 3
+            ? [{ type: "jdv.source", media_type: "text/plain", data: "v3" }]
+            : [
+              {
+                type: "jdv.source",
+                media_type: "text/plain",
+                data: `v${generation}`,
+              },
+              {
+                type: "jdv.text",
+                media_type: "text/plain",
+                data: `text v${generation}`,
+              },
+            ],
       });
       harness.producer.openObject("fixture-invalid", "Invalid object", [
         { type: "acme.chart", media_type: "image/png", data: "" },
@@ -359,6 +370,7 @@ Deno.test({
           type: null,
           language: null,
           truncated: false,
+          controlsDisplay: "flex",
           error: null,
           injected: null,
         });
@@ -433,13 +445,71 @@ Deno.test({
             "Invalid object";
         });
         const invalid = await evaluate(page, objectState);
+        // The controls of the previous view are not left above the error.
         assertEquals(
-          [invalid.error, invalid.content, invalid.contentHidden],
+          [
+            invalid.error,
+            invalid.content,
+            invalid.contentHidden,
+            invalid.controlsDisplay,
+          ],
           [
             "This object view cannot be displayed: no representation is plain text.",
             "",
             true,
+            "none",
           ],
+        );
+
+        // A displayable view shows its controls again. The type picked before
+        // generation 3 dropped it is not restored when generation 4 offers it.
+        await clickButton(
+          page,
+          "Open object",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-content")?.textContent ===
+            "v3";
+        });
+        assertEquals(
+          (await evaluate(page, objectState)).controlsDisplay,
+          "flex",
+        );
+        await clickButton(
+          page,
+          "Refresh",
+          "#tables article",
+          0,
+          "Fixture function",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-content")?.textContent ===
+            "v4";
+        });
+        assertEquals((await evaluate(page, objectState)).choice, "jdv.source");
+        await clickButton(
+          page,
+          "Open object",
+          "#tables article",
+          0,
+          "Invalid object",
+        );
+        await waitFor(page, () => {
+          const document =
+            (globalThis as unknown as { document: BrowserDocument }).document;
+          return document.querySelector("#object-title")?.textContent ===
+            "Invalid object";
+        });
+        assertEquals(
+          (await evaluate(page, objectState)).controlsDisplay,
+          "none",
         );
         // Both can be closed from the list, which removes them.
         await clickButton(
@@ -474,8 +544,9 @@ Deno.test({
           [
             "fixture-object view/refresh 1",
             "fixture-object view/refresh 2",
+            "fixture-object view/refresh 3",
             "fixture-invalid view/close 1",
-            "fixture-object view/close 3",
+            "fixture-object view/close 4",
           ],
         );
       });

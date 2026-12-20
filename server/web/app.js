@@ -1096,6 +1096,8 @@ function renderObject(state) {
   objectControls.hidden = false;
   objectContent.hidden = false;
   const choice = selectChoice(view.choices, state.userType);
+  // A picked type is kept only while each generation offers it.
+  if (choice.type !== state.userType) state.userType = null;
   for (const item of view.choices) {
     const option = document.createElement("option");
     option.value = item.type;

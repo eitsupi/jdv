@@ -564,3 +564,7 @@ legend {
 #object-error {
   color: #c43b3b;
 }
+
+#object-controls[hidden] {
+  display: none;
+}

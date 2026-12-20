@@ -112,6 +112,9 @@ Deno.test({
     try {
       rChild = new Deno.Command("Rscript", {
         args: ["--vanilla", scriptPath, donePath, server.discoveryPath],
+        // The child gets only rEnv, so a JDV_ADDRESS of the test runner
+        // cannot take precedence over the discovery file.
+        clearEnv: true,
         env: rEnv,
         stdout: "piped",
         stderr: "piped",

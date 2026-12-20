@@ -78,6 +78,31 @@ async function nextMessage(
   throw new Error(`No ${type} message arrived.`);
 }
 
+// Waits for the host to close a refused connection; a connection that stays
+// open, as an attached one would, fails the test instead of hanging it.
+async function closedWithin(
+  browser: { closed: Promise<void>; socket: WebSocket },
+  timeoutMs = 5_000,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      browser.closed,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("The host did not close the connection.")),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } catch (error) {
+    browser.socket.close();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Lines the producer receives from the hub.
 function readLines(connection: Deno.Conn): string[] {
   const lines: string[] = [];
@@ -183,7 +208,7 @@ Deno.test({
           socket.send(JSON.stringify(request));
         });
         sockets.push(refused.socket);
-        await refused.closed;
+        await closedWithin(refused);
         assertEquals({ query, events: refused.events }, {
           query,
           events: [
@@ -273,7 +298,7 @@ Deno.test({
         403,
       );
       const refused = openBrowser(server.url, `token=${token}`);
-      await refused.closed;
+      await closedWithin(refused);
       assertEquals(refused.events.at(-1), {
         type: "close",
         code: 4000,
