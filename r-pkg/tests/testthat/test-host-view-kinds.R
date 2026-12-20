@@ -209,6 +209,111 @@ local({
     expect_identical(jdv_notifications(), character())
   })
 
+  test_that("a failed session start leaves no session or declaration", {
+    jdv_disconnect()
+    on.exit(jdv_disconnect(), add = TRUE)
+    kinds <- list(view_kinds = c("grid", "tree", "object"))
+    old <- options(jdv.transport.queue_messages = 0)
+    expect_error(jdv_session_start(host = kinds))
+    options(old)
+    expect_identical(.jdv_session_owner(), "none")
+    expect_null(.jdv_session_view_kinds())
+    expect_null(.jdv_state$session_declared_view_kinds)
+    expect_identical(jdv_notifications(), character())
+    jdv_session_start(host = kinds)
+    messages <- jdv_notifications()
+    expect_length(messages, 1L)
+    expect_identical(.jdv_json_parse(messages, limit = 1e6)$method, "hello")
+  })
+
+  test_that("declarations compare as sets of kinds", {
+    jdv_disconnect()
+    on.exit(jdv_disconnect(), add = TRUE)
+    jdv_session_start(host = list(view_kinds = c("grid", "tree", "object")))
+    # The declaration keeps kinds this layer does not send yet.
+    expect_identical(
+      .jdv_state$session_declared_view_kinds,
+      c("grid", "tree", "object")
+    )
+    expect_identical(
+      jdv_session_start(
+        host = list(view_kinds = c("object", "tree", "grid", "tree"))
+      )$owner,
+      "embedded"
+    )
+    expect_true(.jdv_same_view_kinds(NULL, NULL))
+    expect_false(.jdv_same_view_kinds(NULL, c("grid", "tree")))
+    expect_false(.jdv_same_view_kinds(
+      c("grid", "tree"),
+      c("grid", "tree", "x")
+    ))
+  })
+
+  test_that("a transport waiting for cleanup accepts no view kind", {
+    state <- .jdv_state
+    saved <- mget(
+      c("transport", "session_view_kinds", "session_declared_view_kinds"),
+      envir = state
+    )
+    on.exit(list2env(saved, envir = state), add = TRUE)
+    state$transport <- TRUE
+    state$session_view_kinds <- c("grid", "tree")
+    local_mocked_bindings(
+      .jdv_transport_status = function() {
+        list(connected = TRUE, pending_cleanup = FALSE)
+      }
+    )
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    local_mocked_bindings(
+      .jdv_transport_status = function() {
+        list(connected = FALSE, pending_cleanup = TRUE)
+      }
+    )
+    expect_null(.jdv_session_view_kinds())
+    local_mocked_bindings(.jdv_transport_status = function() NULL)
+    expect_null(.jdv_session_view_kinds())
+  })
+
+  test_that("the discovery file names its address exactly once", {
+    old_options <- options(jdv.address = NULL, jdv.discovery_path = NULL)
+    old_env <- Sys.getenv("JDV_ADDRESS", unset = NA_character_)
+    on.exit(
+      {
+        options(old_options)
+        if (!is.na(old_env)) Sys.setenv(JDV_ADDRESS = old_env)
+      },
+      add = TRUE
+    )
+    Sys.unsetenv("JDV_ADDRESS")
+    discovery_file <- tempfile("jdv-discovery-", fileext = ".json")
+    on.exit(unlink(discovery_file), add = TRUE)
+    options(jdv.discovery_path = discovery_file)
+    host <- '"host":{"view_kinds":["grid","tree","object"]}'
+    for (json in c(
+      paste0('{"socketPathOld":"unix:///tmp/a",', host, "}"),
+      paste0(
+        '{"socketPath":"unix:///tmp/a","socketPath":"unix:///tmp/b",',
+        host,
+        "}"
+      ),
+      '["unix:///tmp/a"]'
+    )) {
+      writeLines(json, discovery_file)
+      expect_error(
+        .jdv_resolve_endpoint(),
+        class = "jdv_error_connect_failed",
+        label = json
+      )
+    }
+    # The parser rejects repeated members, so a repeated host is no
+    # declaration next to a valid address either.
+    writeLines(
+      paste0('{"socketPath":"unix:///tmp/a",', host, ",", host, "}"),
+      discovery_file
+    )
+    expect_error(.jdv_resolve_endpoint(), class = "jdv_error_connect_failed")
+  })
+
   test_that("jdv_connect() takes a declaration only with an explicit address", {
     expect_error(
       jdv_connect(host = list(view_kinds = c("grid", "tree"))),

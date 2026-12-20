@@ -2148,7 +2148,27 @@ local({
     on.exit(if (!is.na(old_env)) Sys.setenv(JDV_ADDRESS = old_env), add = TRUE)
     id <- jdv_view(mtcars, title = "host-discovery")
     expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(
+      .jdv_state$session_declared_view_kinds,
+      c("grid", "tree", "object")
+    )
     expect_identical(lifecycle_messages(host, 2L), c("hello", "view/open"))
+    session <- jdv_connection()$session
+    # Promotion with other view kinds fails and changes nothing.
+    expect_error(
+      jdv_connect(host$socket, host = list(view_kinds = c("grid", "tree"))),
+      class = "jdv_error_in_use"
+    )
+    expect_false(jdv_connection()$persistent)
+    # Promotion without a declaration keeps the session and its declaration.
+    expect_true(jdv_connect()$persistent)
+    expect_identical(jdv_connection()$session, session)
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    jdv_disconnect()
+    expect_null(.jdv_session_view_kinds())
+    # A new implicit connection reads the declaration again.
+    id <- jdv_view(mtcars, title = "host-discovery")
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
     jdv_close(id)
     expect_true(poll_until(function() !jdv_connection()$connected))
     expect_null(.jdv_session_view_kinds())

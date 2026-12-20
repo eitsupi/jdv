@@ -106,12 +106,38 @@
 }
 
 # The view kinds the current session accepts, or NULL when no session is
-# active or its host declared none.
+# active or its host declared none. A transport that is disconnected but not
+# yet cleaned up still owns the session, but accepts nothing.
 .jdv_session_view_kinds <- function() {
-  if (identical(.jdv_session_owner(), "none")) {
+  owner <- .jdv_session_owner()
+  if (identical(owner, "none")) {
     return(NULL)
   }
+  if (identical(owner, "transport")) {
+    status <- .jdv_transport_status()
+    if (
+      is.null(status) ||
+        !isTRUE(status$connected) ||
+        isTRUE(status$pending_cleanup)
+    ) {
+      return(NULL)
+    }
+  }
   .jdv_state$session_view_kinds
+}
+
+.jdv_session_clear_view_kinds <- function() {
+  .jdv_state$session_view_kinds <- NULL
+  .jdv_state$session_declared_view_kinds <- NULL
+  invisible(NULL)
+}
+
+# Whether two declarations are the same: both absent, or the same set of kinds.
+.jdv_same_view_kinds <- function(a, b) {
+  if (is.null(a) || is.null(b)) {
+    return(is.null(a) && is.null(b))
+  }
+  setequal(a, b)
 }
 
 #' Start an embedded session
@@ -157,7 +183,9 @@ jdv_session_start <- function(host = NULL) {
     )
   }
   if (identical(owner, "embedded")) {
-    if (!identical(view_kinds, .jdv_state$session_declared_view_kinds)) {
+    if (
+      !.jdv_same_view_kinds(view_kinds, .jdv_state$session_declared_view_kinds)
+    ) {
       jdv_abort(
         "in_use",
         paste0(

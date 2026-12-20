@@ -73,7 +73,11 @@
     .jdv_json_parse(rawToChar(bytes)),
     error = function(error) jdv_abort("connect_failed", conditionMessage(error))
   )
-  address <- discovery$socketPath
+  # The parser rejects repeated members; `exact` keeps a member such as
+  # `socketPathOld` from being taken for a missing `socketPath`.
+  address <- if (inherits(discovery, "jdv_json_object")) {
+    discovery[["socketPath", exact = TRUE]]
+  }
   if (
     !is.character(address) ||
       length(address) != 1L ||
@@ -187,6 +191,8 @@
   .jdv_state$transport_hello <- FALSE
   .jdv_state$transport_persistent <- FALSE
   .jdv_state$transport_address <- NULL
+  .jdv_state$transport_view_kinds <- NULL
+  .jdv_session_clear_view_kinds()
   # A close nobody requested here is the peer ending the session.
   .jdv_state$last_disconnect_reason <- .jdv_state$transport_close_reason %||%
     "peer_closed"
@@ -602,9 +608,10 @@
 #' is closed. Calling [jdv_connect()] while such a connection is open promotes
 #' it to a persistent connection without sending `hello` again. Calling
 #' [jdv_connect()] again for the same address, or without an address while
-#' connected, changes nothing. Asking for a different address while connected is
-#' an error: call [jdv_disconnect()] first. A later [jdv_view()] uses the
-#' existing connection and does not repeat `hello`.
+#' connected, changes nothing; omitting `host` keeps the declaration of the
+#' session, and declaring other view kinds is an error. Asking for a different
+#' address while connected is an error: call [jdv_disconnect()] first. A later
+#' [jdv_view()] uses the existing connection and does not repeat `hello`.
 #'
 #' A peer disconnect, a failed send, or package unload ends the session. jdv
 #' does not reconnect automatically, and views are not resent to a later
@@ -662,7 +669,8 @@ jdv_connect <- function(address = NULL, host = NULL) {
       )
     }
     if (
-      !is.null(host) && !identical(view_kinds, .jdv_state$transport_view_kinds)
+      !is.null(host) &&
+        !.jdv_same_view_kinds(view_kinds, .jdv_state$transport_view_kinds)
     ) {
       jdv_abort(
         "in_use",
@@ -706,6 +714,7 @@ jdv_disconnect <- function() {
   .jdv_resources_release()
   if (isTRUE(.jdv_state$embedded) && is.null(.jdv_state$transport)) {
     .jdv_state$embedded <- FALSE
+    .jdv_session_clear_view_kinds()
     .jdv_state$last_disconnect_reason <- "disconnect"
   }
   invisible(.jdv_connection_state())

@@ -253,6 +253,7 @@ jdv_abort <- function(code, message) {
     .jdv_transport_close("notification_overflow")
   } else {
     .jdv_state$embedded <- FALSE
+    .jdv_session_clear_view_kinds()
     .jdv_state$last_disconnect_reason <- "notification_overflow"
   }
   stop(jdv_condition(
@@ -288,19 +289,23 @@ jdv_abort <- function(code, message) {
   if (!identical(.jdv_session_owner(), "none")) {
     return(FALSE)
   }
+  started <- FALSE
+  # Undo everything, including on an interrupt, unless hello was queued.
+  on.exit(
+    if (!started) {
+      .jdv_state$embedded <- FALSE
+      .jdv_queue_reset()
+      .jdv_resources_release()
+      .jdv_session_clear_view_kinds()
+    },
+    add = TRUE
+  )
   limits <- .jdv_notification_limits()
   .jdv_queue_reset(limits)
   .jdv_state$embedded <- TRUE
   hello <- .jdv_hello(.jdv_embedded_hello_limits(), view_kinds)
-  tryCatch(
-    .jdv_notify(.jdv_json_encode(hello)),
-    error = function(error) {
-      .jdv_state$embedded <- FALSE
-      .jdv_queue_reset()
-      .jdv_resources_release()
-      stop(error)
-    }
-  )
+  .jdv_notify(.jdv_json_encode(hello))
+  started <- TRUE
   TRUE
 }
 
@@ -312,6 +317,7 @@ jdv_abort <- function(code, message) {
       !length(ls(.jdv_state$entries, all.names = TRUE))
   ) {
     .jdv_state$embedded <- FALSE
+    .jdv_session_clear_view_kinds()
     .jdv_queue_reset()
     .jdv_resources_release()
   }

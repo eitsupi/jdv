@@ -62,9 +62,10 @@ A connection opened implicitly by \code{\link[=jdv_view]{jdv_view()}} is closed 
 is closed. Calling \code{\link[=jdv_connect]{jdv_connect()}} while such a connection is open promotes
 it to a persistent connection without sending \code{hello} again. Calling
 \code{\link[=jdv_connect]{jdv_connect()}} again for the same address, or without an address while
-connected, changes nothing. Asking for a different address while connected is
-an error: call \code{\link[=jdv_disconnect]{jdv_disconnect()}} first. A later \code{\link[=jdv_view]{jdv_view()}} uses the
-existing connection and does not repeat \code{hello}.
+connected, changes nothing; omitting \code{host} keeps the declaration of the
+session, and declaring other view kinds is an error. Asking for a different
+address while connected is an error: call \code{\link[=jdv_disconnect]{jdv_disconnect()}} first. A later
+\code{\link[=jdv_view]{jdv_view()}} uses the existing connection and does not repeat \code{hello}.
 
 A peer disconnect, a failed send, or package unload ends the session. jdv
 does not reconnect automatically, and views are not resent to a later
