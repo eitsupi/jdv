@@ -9,7 +9,8 @@ jdv_view(
   title = NULL,
   mode = c("auto", "snapshot", "paged"),
   collation = NULL,
-  track = TRUE
+  track = TRUE,
+  display = c("auto", "tree", "object", "print")
 )
 }
 \arguments{
@@ -29,6 +30,13 @@ default. A non-\code{NULL} value is kept as the view's refresh intent.}
 
 \item{track}{Whether to follow the variable passed as \code{x}; see Details. To
 follow a variable on behalf of a caller, see \code{\link[=jdv_binding]{jdv_binding()}}.}
+
+\item{display}{How to show \code{x}: \code{"auto"} (the default) lets jdv choose,
+\code{"tree"} opens a tree view, \code{"object"} opens an object view with
+representations that call no method of \code{x}, and \code{"print"} opens an object
+view with the output of \code{\link[=print]{print()}}, or of \code{\link[methods:show]{methods::show()}} for an S4
+object, which runs that method once. \code{"object"} and \code{"print"} need a viewer
+that accepts object views. See Object views and displays in \link{jdv_spec}.}
 }
 \value{
 The view id, invisibly.

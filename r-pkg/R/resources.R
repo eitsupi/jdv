@@ -747,7 +747,7 @@
 .jdv_resources_open <- function(params) {
   params <- .jdv_resources_params(
     params,
-    c("node", "mode", "collation", "token"),
+    c("node", "mode", "collation", "token", "display"),
     "node"
   )
   resolved <- .jdv_resource_validate_item(
@@ -770,6 +770,7 @@
       query_error("invalid_request", "Invalid view collation.")
     }
   }
+  display <- .jdv_display_param(params)
   read <- resolved$read
   if (!read$status %in% c("value", "forced")) {
     query_error(
@@ -788,15 +789,17 @@
   # view of the current value. A view opened below a binding does not follow
   # it.
   prepared <- NULL
-  # jdv_source() is called once, and registration uses the same result.
-  source <- jdv_source(x)
+  # jdv_source() is called at most once, and registration uses the same
+  # result. The display is checked before anything is generated or tracked.
+  source <- .jdv_display_source(x, display)
+  view <- .jdv_display_view(source, display)
   if (
     !length(resolved$steps) &&
       .jdv_track_supported() &&
       !is.null(.jdv_resource_utf8(name))
   ) {
     if (
-      !identical(source$access, "sequential") && !.jdv_object_selected(source)
+      view %in% c("tree", "source") && !identical(source$access, "sequential")
     ) {
       prepared <- .jdv_track_prepare(globalenv(), name, x)
       if (is.character(prepared)) {
@@ -815,7 +818,8 @@
     tracking = if (!is.null(prepared)) {
       .jdv_tracking_json(prepared$name, "active")
     },
-    source = source
+    source = source,
+    display = display
   )
   committed <- FALSE
   on.exit(

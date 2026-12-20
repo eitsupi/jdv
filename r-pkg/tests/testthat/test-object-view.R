@@ -91,8 +91,10 @@ local({
       unlist(hello$params$view_kinds),
       c("grid", "tree", "object")
     )
-    # Displays are listed once a host can ask for one.
-    expect_null(hello$params$displays)
+    expect_identical(
+      unlist(hello$params$displays),
+      c("auto", "tree", "object", if (.jdv_object_print_supported()) "print")
+    )
     # A host without object views receives the hello it knew.
     jdv_disconnect()
     jdv_session_start(host = list(view_kinds = c("grid", "tree")))

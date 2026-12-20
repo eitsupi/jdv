@@ -128,6 +128,7 @@
 
 .jdv_session_clear_view_kinds <- function() {
   .jdv_state$session_view_kinds <- NULL
+  .jdv_state$session_displays <- NULL
   .jdv_state$session_declared_view_kinds <- NULL
   invisible(NULL)
 }

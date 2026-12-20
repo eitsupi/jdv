@@ -1727,6 +1727,17 @@ The \code{display} argument of \code{\link[=jdv_view]{jdv_view()}} and \code{\li
 }
 
 
+The \code{display} argument takes exactly one of these names; abbreviations are
+not matched, because \code{"print"} runs code. Its default is \code{"auto"}. A request
+that names a display its session's \code{hello} did not list, including \code{"auto"}
+or \code{"tree"} in a session whose \code{hello} omits \code{displays}, returns
+\code{unsupported}; omitting the parameter is always valid. A \code{"print"} request
+is checked again when it is handled, so a session that can no longer capture
+output returns \code{unsupported}, and one that becomes able to later still does
+not accept \code{"print"} unless its \code{hello} listed it. Called from R, \code{"object"}
+and \code{"print"} need a session whose host accepts object views, and \code{"print"}
+needs output that can be captured at the time of the call.
+
 \code{"object"} and \code{"print"} differ in what they run. \code{"object"} builds the
 representations inside the producer: it reads the stored value and calls no
 \code{\link[=print]{print()}}, \code{\link[=format]{format()}}, or \code{\link[methods:show]{methods::show()}} method, and no other S3 or S4
@@ -1755,26 +1766,26 @@ whose class includes \code{formula}, is not taken for a formula. When the host
 does not accept object views, \code{"auto"} opens what it opened before this
 extension, and \code{"object"} and \code{"print"} return \code{unsupported}.
 
-For a supported explicit \code{"print"} request, the producer returns the
-captured output as \code{jdv.text}. The producer supports \code{"print"} only where it
-can bound what it keeps of the output, and only while the session's locale
-writes UTF-8; elsewhere the request returns \code{unsupported} without calling
-the method. It captures the ordinary R output sent to the output diversion
-(see \code{\link[=sink]{sink()}}) during the call, and leaves the message stream, warnings, and
-options such as \code{width} and \code{max.print} as they are. The capture keeps only
-a bounded prefix of the output, which is then cut to the limits below and
-marked with \code{truncated: true} when anything was left out. The method runs
-to its end even after the capture is full, and what it allocates, reads,
-writes elsewhere, or changes is not limited. If the method keeps the output
+For a supported explicit \code{"print"} request, the producer returns the captured
+output as \code{jdv.text}. The producer supports \code{"print"} only where it can bound
+what it keeps of the output, and only while the session's locale writes
+UTF-8; elsewhere the request returns \code{unsupported} without calling the
+method. It captures the ordinary R output sent to the output diversion (see
+\code{\link[=sink]{sink()}}) during the call, and leaves the message stream, warnings, and
+options such as \code{width} and \code{max.print} as they are. The capture keeps only a
+bounded prefix of the output, which is then cut to the limits below and
+marked with \code{truncated: true} when anything was left out. The method runs to
+its end even after the capture is full, and what it allocates, reads, writes
+elsewhere, or changes is not limited. If the method keeps the output
 diversions and connections that exist when it starts, the producer restores
 the caller's output destination even on error or interruption. A change to
-the output destination that the producer detects makes the request fail
-with \code{producer_error}. Some changes cannot be detected, and the producer
-cannot recover output sent elsewhere or connections that the method closed.
-While a printing method runs, the producer rejects nested print requests
-and attempts to open a view. If the retained output is not valid UTF-8
-after removing an incomplete final character at the capture limit, the
-producer replaces it with a description of the value's type.
+the output destination that the producer detects makes the request fail with
+\code{producer_error}. Some changes cannot be detected, and the producer cannot
+recover output sent elsewhere or connections that the method closed. While a
+printing method runs, the producer rejects nested print requests and attempts
+to open a view. If the retained output is not valid UTF-8 after removing an
+incomplete final character at the capture limit, the producer replaces it
+with a description of the value's type.
 
 The built-in representations are:\tabular{ll}{
    Value \tab Representation \cr
@@ -1796,11 +1807,11 @@ internal bounds, the code is not deparsed: the representation is one
 \code{jdv.text} describing the type of the value and why its code is not shown.
 These bounds are not part of the protocol. Code written in source does not
 hold such constants: a range such as \code{1:10} is a call there, not a value. The
-description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the
-class attribute, stored length, and \code{dim} attribute only when they can be
-read without calling a method and with bounded work; otherwise it gives the
-type alone. A stored length is not a row count or the number of rows left in
-a stream. For an explicit \code{"object"} display, the producer inspects the
+description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the class
+attribute, stored length, and \code{dim} attribute only when they can be read
+without calling a method and with bounded work; otherwise it gives the type
+alone. A stored length is not a row count or the number of rows left in a
+stream. For an explicit \code{"object"} display, the producer inspects the
 original value without calling a source adapter, and does not create,
 advance, take ownership of, or close a stream.
 
