@@ -976,7 +976,8 @@
   parent = NULL,
   reason = "register",
   tracking = NULL,
-  title_slot = TRUE
+  title_slot = TRUE,
+  representations = NULL
 ) {
   .jdv_assert_active()
   if (!is.null(title)) {
@@ -1020,16 +1021,32 @@
       )
     }
   }
-  descriptor <- .jdv_tree_descriptor(
-    id,
-    generation,
-    title,
-    parent,
-    x,
-    reason,
-    tracking
-  )
-  open <- .jdv_json_encode(descriptor, .jdv_max_message_bytes())
+  if (is.null(representations)) {
+    descriptor <- .jdv_tree_descriptor(
+      id,
+      generation,
+      title,
+      parent,
+      x,
+      reason,
+      tracking
+    )
+    open <- .jdv_json_encode(descriptor, .jdv_max_message_bytes())
+  } else {
+    facts <- .jdv_object_facts(x)
+    encoded <- .jdv_object_encode(
+      id,
+      generation,
+      title,
+      parent,
+      facts,
+      reason,
+      representations
+    )
+    descriptor <- encoded$descriptor
+    open <- encoded$open
+    fitted <- encoded$representations
+  }
   .jdv_assert_active()
 
   if (
@@ -1077,6 +1094,13 @@
   }
 
   entry <- .jdv_tree_new_entry(x, id, generation, title, parent)
+  if (!is.null(representations)) {
+    # An object view keeps only its descriptor, not the value.
+    entry$mode <- "object"
+    entry$source <- NULL
+    entry$tree_value <- NULL
+    entry$captured <- NULL
+  }
   if (is.null(previous)) {
     .jdv_state$next_id <- .jdv_state$next_id + 1
   }
@@ -1103,7 +1127,29 @@
     }
     parent$children <- c(parent$children, id)
   }
-  list(id = id, generation = generation, open = open, descriptor = descriptor)
+  registered <- list(
+    id = id,
+    generation = generation,
+    open = open,
+    descriptor = descriptor
+  )
+  if (!is.null(representations)) {
+    # Encode the view again with room to spare, from the same representations,
+    # when the response that opens it needs more room than the notification.
+    registered$rebuild <- function(reserve) {
+      .jdv_object_encode(
+        id,
+        generation,
+        title,
+        parent,
+        facts,
+        reason,
+        fitted,
+        reserve
+      )
+    }
+  }
+  registered
 }
 
 .jdv_tree_register_child <- function(
@@ -1132,7 +1178,10 @@
       source$data,
       title = title,
       parent = parent,
-      reason = "child"
+      reason = "child",
+      representations = if (.jdv_object_selected(source)) {
+        .jdv_object_generate(source$data)
+      }
     ))
   }
 

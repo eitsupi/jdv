@@ -121,6 +121,8 @@ SEXP C_jdv_transport_cleanup(void);
 SEXP C_jdv_tree_info(SEXP x);
 SEXP C_jdv_tree_child(SEXP x, SEXP kind, SEXP index, SEXP name);
 SEXP C_jdv_tree_same(SEXP x, SEXP y);
+SEXP C_jdv_tree_altrep(SEXP x);
+SEXP C_jdv_object_scan(SEXP x, SEXP limits);
 SEXP C_jdv_resources_fingerprint(SEXP env, SEXP names);
 SEXP C_jdv_resources_fingerprint_read(SEXP name, SEXP status, SEXP value);
 SEXP C_jdv_tree_scalar_text(SEXP x);
@@ -155,6 +157,8 @@ JDV_WRAP_0(jdv_entry_transport_cleanup, C_jdv_transport_cleanup)
 JDV_WRAP_1(jdv_entry_tree_info, C_jdv_tree_info)
 JDV_WRAP_4(jdv_entry_tree_child, C_jdv_tree_child)
 JDV_WRAP_2(jdv_entry_tree_same, C_jdv_tree_same)
+JDV_WRAP_1(jdv_entry_tree_altrep, C_jdv_tree_altrep)
+JDV_WRAP_2(jdv_entry_object_scan, C_jdv_object_scan)
 JDV_WRAP_2(jdv_entry_resources_fingerprint, C_jdv_resources_fingerprint)
 JDV_WRAP_3(jdv_entry_resources_fingerprint_read,
            C_jdv_resources_fingerprint_read)
@@ -210,6 +214,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"C_jdv_tree_info", (DL_FUNC)&jdv_entry_tree_info, 1},
     {"C_jdv_tree_child", (DL_FUNC)&jdv_entry_tree_child, 4},
     {"C_jdv_tree_same", (DL_FUNC)&jdv_entry_tree_same, 2},
+    {"C_jdv_tree_altrep", (DL_FUNC)&jdv_entry_tree_altrep, 1},
+    {"C_jdv_object_scan", (DL_FUNC)&jdv_entry_object_scan, 2},
     {"C_jdv_resources_fingerprint", (DL_FUNC)&jdv_entry_resources_fingerprint,
      2},
     {"C_jdv_resources_fingerprint_read",

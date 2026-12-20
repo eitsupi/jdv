@@ -1,5 +1,13 @@
 # jdv (development version)
 
+- Functions, symbols, calls, and formulas, and external pointers, weak
+  references, and byte code without a class, now open as object views when
+  the host has declared that it displays them. An object view shows a
+  function's source kept in memory (or its deparsed code), the code of a
+  language object, the name of a primitive, or the type of other values,
+  without evaluating anything or calling a method of the value. Other values open as before, and so does everything for hosts
+  that have not declared object views. An object view is a snapshot: it does
+  not follow the variable it was opened from.
 - A host can now declare which view kinds it displays before a session
   starts, so that jdv sends a new view kind only to hosts that display it.
   `jdv_connect()` gains a `host` argument for an explicit address, the new

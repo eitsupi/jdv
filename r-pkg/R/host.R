@@ -9,7 +9,7 @@
 
 # The view kinds this producer can send.
 .jdv_implemented_view_kinds <- function() {
-  c("grid", "tree")
+  c("grid", "tree", "object")
 }
 
 # Validate the `host` argument of jdv_connect() or jdv_session_start(). Returns

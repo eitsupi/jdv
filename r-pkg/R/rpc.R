@@ -1053,7 +1053,25 @@ jdv_register <- function(
   on.exit(if (started && !completed) .jdv_session_discard_empty(), add = TRUE)
   source <- jdv_source(x)
   x <- source$data
-  registered <- if (identical(source$kind, "tree")) {
+  object <- .jdv_object_selected(source)
+  if (object && !is.null(tracking)) {
+    jdv_abort(
+      "invalid_argument",
+      paste0(
+        "An object view cannot follow a variable; ",
+        "register the value without a binding."
+      )
+    )
+  }
+  registered <- if (object) {
+    .jdv_tree_register(
+      x,
+      title = title,
+      reason = reason,
+      title_slot = title_slot,
+      representations = .jdv_object_generate(x)
+    )
+  } else if (identical(source$kind, "tree")) {
     .jdv_tree_register(
       x,
       title = title,
@@ -1425,6 +1443,9 @@ jdv_register <- function(
 # Resolve a tree path or a grid cell path for object/children and object/open.
 # The caller owns entry lifetime and chooses how an opened child is installed.
 .jdv_resolve_object_path <- function(entry, raw_path) {
+  if (identical(entry$mode, "object")) {
+    query_error("unsupported", "Object views do not support object paths.")
+  }
   if (identical(entry$mode, "tree")) {
     path <- .jdv_tree_path(raw_path)
     ancestry <- .jdv_tree_ancestry(entry)
@@ -1738,6 +1759,7 @@ jdv_register <- function(
     attr(result, "jdv_child_id") <- registered$id
     # The child's view/open is queued only once the response is final.
     attr(result, "jdv_child_open") <- registered$open
+    attr(result, "jdv_child_rebuild") <- registered$rebuild
     committed <- TRUE
     return(result)
   }
@@ -1751,6 +1773,7 @@ jdv_register <- function(
     }
     entry <- .jdv_rpc_entry(params$view, params$generation)
     on.exit(.jdv_release_entry(entry), add = TRUE)
+    .jdv_object_unsupported(entry, "refreshed")
     return(.jdv_refresh_view(entry))
   }
   if (method == "view/track") {
@@ -1767,6 +1790,7 @@ jdv_register <- function(
     }
     entry <- .jdv_rpc_entry(params$view, params$generation)
     on.exit(.jdv_release_entry(entry), add = TRUE)
+    .jdv_object_unsupported(entry, "tracked")
     return(.jdv_track_set(entry, enabled))
   }
   if (method %in% c("grid/rows", "view/schema", "view/close")) {
@@ -1800,6 +1824,7 @@ jdv_register <- function(
       ))
     }
     if (method == "view/schema") {
+      .jdv_object_unsupported(entry, "described by a schema")
       .jdv_check_fingerprint(entry)
       result <- list(
         view = entry$id,
@@ -2092,10 +2117,16 @@ jdv_rpc_response <- function(request) {
   work_budget <- if (is.list(result)) attr(result, "jdv_work_budget") else NULL
   child_id <- if (is.list(result)) attr(result, "jdv_child_id") else NULL
   child_open <- if (is.list(result)) attr(result, "jdv_child_open") else NULL
+  child_rebuild <- if (is.list(result)) {
+    attr(result, "jdv_child_rebuild")
+  } else {
+    NULL
+  }
   if (is.list(result)) {
     attr(result, "jdv_work_budget") <- NULL
     attr(result, "jdv_child_id") <- NULL
     attr(result, "jdv_child_open") <- NULL
+    attr(result, "jdv_child_rebuild") <- NULL
   }
   if (inherits(result, "jdv_binary_result")) {
     result <- tryCatch(
@@ -2154,10 +2185,17 @@ jdv_rpc_response <- function(request) {
       "Additional warnings were omitted."
     ))
   }
+  # The response that opens an object view has the same limit as its view/open.
+  response_limit <- if (is.null(child_rebuild)) {
+    .jdv_max_message_bytes()
+  } else {
+    .jdv_object_message_limit()
+  }
   encode_response <- function(value) {
     tryCatch(
       .jdv_json_encode(
         value,
+        limit = response_limit,
         work_limit = if (is.environment(work_budget)) {
           .jdv_budget_remaining(work_budget)
         } else {
@@ -2190,7 +2228,22 @@ jdv_rpc_response <- function(request) {
     }
     encoded
   }
-  encoded <- encode_page(response)
+  prepared <- NULL
+  if (!is.null(child_rebuild) && !inherits(result, "error")) {
+    prepared <- tryCatch(
+      .jdv_object_response(response, child_rebuild, child_open),
+      error = function(e) e
+    )
+    if (!inherits(prepared, "error")) {
+      response <- prepared$response
+      child_open <- prepared$open
+    }
+  }
+  encoded <- if (inherits(prepared, "error")) {
+    prepared
+  } else {
+    encode_page(response)
+  }
   if (
     inherits(encoded, "jdv_query_error") &&
       encoded$code == "limit_exceeded" &&
