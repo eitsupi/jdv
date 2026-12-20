@@ -12,9 +12,6 @@
   c("grid", "tree", "object")
 }
 
-# The displays a host can ask for in a session that accepts object views.
-.jdv_object_displays <- c("auto", "tree", "object")
-
 # Validate the `host` argument of jdv_connect() or jdv_session_start(). Returns
 # the declared view kinds, or NULL when the host declares none.
 .jdv_host_argument <- function(host) {

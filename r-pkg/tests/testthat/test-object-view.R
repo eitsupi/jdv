@@ -81,7 +81,7 @@ local({
     expect_null(hello$params$displays)
   })
 
-  test_that("hello lists view kinds and displays when objects are accepted", {
+  test_that("hello lists the view kinds when objects are accepted", {
     jdv_disconnect()
     on.exit(jdv_disconnect(), add = TRUE)
     jdv_session_start(host = list(view_kinds = c("tree", "object", "grid")))
@@ -91,7 +91,8 @@ local({
       unlist(hello$params$view_kinds),
       c("grid", "tree", "object")
     )
-    expect_identical(unlist(hello$params$displays), c("auto", "tree", "object"))
+    # Displays are listed once a host can ask for one.
+    expect_null(hello$params$displays)
     # A host without object views receives the hello it knew.
     jdv_disconnect()
     jdv_session_start(host = list(view_kinds = c("grid", "tree")))
@@ -100,6 +101,7 @@ local({
   })
 
   test_that("a closure shows the source kept in memory", {
+    skip_if_not(.jdv_track_supported(), "Bindings are read safely on R 4.6.0+")
     object_session()
     f <- source_text("function(x) {\n  x + 1 # caf\u00e9\n}")
     params <- open_of(f, title = "f")
@@ -210,10 +212,164 @@ local({
     expect_identical(.jdv_object_cut("abc", 10), "abc")
     expect_identical(.jdv_object_cut("ab\u00e9", 3), "ab")
     expect_identical(.jdv_object_cut("\u3042\u3044", 4), "\u3042")
+    expect_identical(.jdv_object_cut("\u3042\u3044", 3), "\u3042")
+    expect_identical(.jdv_object_cut("\u3042\u3044", 5), "\u3042")
+    expect_identical(.jdv_object_cut("a\u3042", 1), "a")
     expect_identical(.jdv_object_cut("abcdefgh\nij", 10), "abcdefgh")
     expect_identical(.jdv_object_cut("ab\ncdefghijkl", 10), "ab\ncdefghi")
     expect_identical(.jdv_object_cut("\u00e9", 1), "")
     expect_true(validUTF8(.jdv_object_cut(strrep("\u00e9", 100), 51)))
+  })
+
+  test_that("the source is cut at byte positions, not columns", {
+    skip_if_not(.jdv_track_supported(), "Bindings are read safely on R 4.6.0+")
+    tab <- source_text("\tfunction(x) x + 1")
+    expect_identical(.jdv_object_srcref_text(tab), "function(x) x + 1")
+    wide <- source_text("{\u3042 <- 1; function(x) x}")
+    expect_identical(.jdv_object_srcref_text(wide), "function(x) x")
+    lines <- source_text("function(x) {\n\tx\t}\t")
+    expect_identical(.jdv_object_srcref_text(lines), "function(x) {\n\tx\t}")
+  })
+
+  test_that("reading the kept source runs no code", {
+    skip_if_not(.jdv_track_supported(), "Bindings are read safely on R 4.6.0+")
+    runs <- 0L
+    with_source <- function(setup) {
+      f <- function() {
+        1
+      }
+      srcfile <- new.env()
+      setup(srcfile)
+      attr(f, "srcref") <- structure(
+        c(1L, 1L, 1L, 6L, 1L, 6L),
+        srcfile = srcfile,
+        class = "srcref"
+      )
+      f
+    }
+    active <- with_source(function(env) {
+      makeActiveBinding(
+        "lines",
+        function() {
+          runs <<- runs + 1L
+          "abcdef"
+        },
+        env
+      )
+    })
+    delayed <- with_source(function(env) {
+      delayedAssign(
+        "lines",
+        {
+          runs <<- runs + 1L
+          "abcdef"
+        },
+        assign.env = env
+      )
+    })
+    fixed <- with_source(function(env) {
+      env$lines <- "abcdef"
+      delayedAssign(
+        "fixedNewlines",
+        {
+          runs <<- runs + 1L
+          TRUE
+        },
+        assign.env = env
+      )
+    })
+    for (f in list(active, delayed, fixed)) {
+      expect_null(.jdv_object_srcref_text(f))
+      expect_identical(
+        .jdv_object_builtin(f)[[1L]]$data,
+        paste(deparse(f), collapse = "\n")
+      )
+    }
+    expect_identical(runs, 0L)
+    # A source reference with a class of its own is not dispatched on.
+    length.jdv_test_srcref <- function(x) {
+      runs <<- runs + 1L
+      6L
+    }
+    `[.jdv_test_srcref` <- length.jdv_test_srcref
+    registerS3method("length", "jdv_test_srcref", length.jdv_test_srcref)
+    registerS3method("[", "jdv_test_srcref", `[.jdv_test_srcref`)
+    plain <- with_source(function(env) env$lines <- "abcdef")
+    srcref <- attr(plain, "srcref")
+    class(srcref) <- "jdv_test_srcref"
+    attr(plain, "srcref") <- srcref
+    expect_identical(.jdv_object_srcref_text(plain), "abcdef")
+    expect_identical(runs, 0L)
+  })
+
+  test_that(
+    "describing a type calls no method of the value or its attributes",
+    {
+      runs <- 0L
+      length.jdv_test_class <- function(x) {
+        runs <<- runs + 1L
+        1L
+      }
+      registerS3method("length", "jdv_test_class", length.jdv_test_class)
+      registerS3method("anyNA", "jdv_test_class", length.jdv_test_class)
+      registerS3method("nchar", "jdv_test_class", length.jdv_test_class)
+      x <- 1L
+      attr(x, "class") <- structure("foo", class = "jdv_test_class")
+      expect_identical(.jdv_object_type_text(x), "type: integer")
+      expect_null(.jdv_object_facts(x)$class)
+      dims <- structure(2L, class = "jdv_test_class")
+      y <- 1:2
+      attr(y, "dim") <- dims
+      expect_identical(.jdv_object_type_text(y), "type: integer\nlength: 2")
+      expect_identical(runs, 0L)
+      # The length of an ALTREP vector is not asked for.
+      expect_identical(.jdv_object_type_text(1:10), "type: integer")
+    }
+  )
+
+  test_that("a deparse cut at its line bound is marked as truncated", {
+    local_mocked_bindings(.jdv_object_deparse_lines = 3L)
+    long <- as.call(c(list(as.name("{")), rep(list(1L), 10)))
+    representation <- .jdv_object_builtin(long)[[1L]]
+    expect_identical(representation$data, "{\n    1L\n    1L")
+    expect_true(representation$metadata$truncated)
+    short <- .jdv_object_builtin(quote(f(x)))[[1L]]
+    expect_null(short$metadata$truncated)
+  })
+
+  test_that("optional text cut away entirely is dropped", {
+    representations <- list(
+      .jdv_object_representation("jdv.source", "abcdef"),
+      .jdv_object_representation("jdv.text", "ghi")
+    )
+    fitted <- .jdv_object_fit_text(representations, 6)
+    expect_length(fitted, 1L)
+    expect_null(fitted[[1L]]$metadata$truncated)
+    expect_error(
+      .jdv_object_fit_text(representations[1L], 0),
+      class = "jdv_error_limit_exceeded"
+    )
+  })
+
+  test_that("escaped text is cut to the longest prefix that fits", {
+    old <- options(jdv.max_message_bytes = 1024^2)
+    on.exit(options(old), add = TRUE)
+    text <- strrep("\001", 600000)
+    encoded <- .jdv_object_encode(
+      "v-1",
+      1,
+      NULL,
+      NULL,
+      list(type = "closure"),
+      "register",
+      list(.jdv_object_representation("jdv.source", text))
+    )
+    size <- nchar(encoded$open, type = "bytes")
+    expect_lte(size, 1024^2)
+    # Six bytes per character, so the prefix is close to a sixth of the limit.
+    kept <- nchar(encoded$representations[[1L]]$data, type = "bytes")
+    expect_gt(kept, 170000)
+    expect_gt(size, 1024^2 - 64)
   })
 
   test_that("large text is truncated to the text and message limits", {
@@ -324,6 +480,98 @@ local({
       c(view, list(path = list(list(type = "index", index = 2))))
     )
     expect_identical(other$result$kind, "tree")
+  })
+
+  # Run `open` with 100 long warnings raised while the representations are made,
+  # and return the raw response and the view/open notifications.
+  open_with_warnings <- function(open) {
+    original <- .jdv_object_generate
+    local_mocked_bindings(
+      .jdv_object_generate = function(x) {
+        for (index in seq_len(100L)) {
+          warning(strrep("w", 600L), call. = FALSE)
+        }
+        original(x)
+      }
+    )
+    raw <- open()
+    opens <- Filter(
+      function(message) identical(message$method, "view/open"),
+      lapply(jdv_notifications(), .jdv_json_parse, limit = 1e7)
+    )
+    list(raw = raw, response = .jdv_json_parse(raw, limit = 1e7), opens = opens)
+  }
+
+  test_that("the response that opens an object view fits with its warnings", {
+    object_session()
+    old <- options(jdv.max_message_bytes = 128 * 1024)
+    on.exit(options(old), add = TRUE)
+    body <- paste(rep(strrep("x", 99), 1200), collapse = "\n")
+    big <- source_text(paste0("function() {\n", body, "\n}"))
+    parent <- jdv_register(list(f = big))
+    res_assign(jdvres_big = big)
+    jdv_notifications()
+    requests <- list(
+      function() {
+        jdv_rpc(.jdv_json_encode(list(
+          id = 1,
+          method = "object/open",
+          params = list(
+            view = parent$id,
+            generation = parent$generation,
+            path = list(list(type = "index", index = 1))
+          )
+        )))
+      },
+      function() {
+        jdv_rpc(.jdv_json_encode(list(
+          id = 2,
+          method = "resources/open",
+          params = list(node = "b:jdvres_big")
+        )))
+      }
+    )
+    for (request in requests) {
+      opened <- open_with_warnings(request)
+      expect_lte(nchar(opened$raw, type = "bytes"), 128 * 1024)
+      expect_length(opened$response$warnings, 100L)
+      expect_identical(opened$response$result$kind, "object")
+      expect_length(opened$opens, 1L)
+      expect_lte(
+        nchar(.jdv_json_encode(opened$opens[[1L]], 1e7), type = "bytes"),
+        128 * 1024
+      )
+      expect_identical(
+        opened$opens[[1L]]$params$representations,
+        opened$response$result$representations
+      )
+      expect_true(opened$response$result$representations[[
+        1L
+      ]]$metadata$truncated)
+    }
+  })
+
+  test_that("an object view whose response cannot fit opens nothing", {
+    object_session()
+    old <- options(jdv.max_message_bytes = 32 * 1024)
+    on.exit(options(old), add = TRUE)
+    parent <- jdv_register(list(f = function(x) x))
+    jdv_notifications()
+    before <- ls(.jdv_state$entries, all.names = TRUE)
+    opened <- open_with_warnings(function() {
+      jdv_rpc(.jdv_json_encode(list(
+        id = 1,
+        method = "object/open",
+        params = list(
+          view = parent$id,
+          generation = parent$generation,
+          path = list(list(type = "index", index = 1))
+        )
+      )))
+    })
+    expect_identical(opened$response$error$code, "limit_exceeded")
+    expect_length(opened$opens, 0L)
+    expect_identical(ls(.jdv_state$entries, all.names = TRUE), before)
   })
 
   test_that("resources/open opens a function as an untracked object view", {

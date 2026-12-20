@@ -35,6 +35,7 @@ test_that("the native library registers only its private routines", {
           "info",
           "child",
           "same",
+          "altrep",
           "scalar_text",
           "names",
           "vector_names",

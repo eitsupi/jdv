@@ -524,7 +524,6 @@
   # Hosts that declared no object views keep receiving the hello they knew.
   if ("object" %in% .jdv_state$session_view_kinds) {
     params$view_kinds <- jdv_json_array(as.list(.jdv_state$session_view_kinds))
-    params$displays <- jdv_json_array(as.list(.jdv_object_displays))
   }
   params$limits <- limits
   list(method = "hello", params = params)

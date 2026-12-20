@@ -788,17 +788,19 @@
   # view of the current value. A view opened below a binding does not follow
   # it.
   prepared <- NULL
-  source <- jdv_source(x)
   if (
     !length(resolved$steps) &&
       .jdv_track_supported() &&
-      !is.null(.jdv_resource_utf8(name)) &&
-      !identical(source$access, "sequential") &&
-      !.jdv_object_selected(source)
+      !is.null(.jdv_resource_utf8(name))
   ) {
-    prepared <- .jdv_track_prepare(globalenv(), name, x)
-    if (is.character(prepared)) {
-      prepared <- NULL
+    source <- jdv_source(x)
+    if (
+      !identical(source$access, "sequential") && !.jdv_object_selected(source)
+    ) {
+      prepared <- .jdv_track_prepare(globalenv(), name, x)
+      if (is.character(prepared)) {
+        prepared <- NULL
+      }
     }
   }
   registered <- .jdv_register_internal(
@@ -833,6 +835,7 @@
   attr(result, "jdv_child_id") <- registered$id
   # The view/open message is queued once the response is final, before it.
   attr(result, "jdv_child_open") <- registered$open
+  attr(result, "jdv_child_rebuild") <- registered$rebuild
   committed <- TRUE
   result
 }

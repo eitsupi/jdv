@@ -53,91 +53,183 @@
     .jdv_object_auto(source$data)
 }
 
-.jdv_object_representation <- function(type, text, language = NULL) {
+.jdv_object_representation <- function(
+  type,
+  text,
+  language = NULL,
+  truncated = FALSE
+) {
   metadata <- list()
   if (!is.null(language)) {
     metadata$language <- language
   }
+  if (truncated) {
+    metadata$truncated <- TRUE
+  }
   list(type = type, media_type = "text/plain", data = text, metadata = metadata)
 }
 
-# Lines of deparse(), bounded in count. `deparse()` does not dispatch on the
-# class of the value and does not evaluate it.
+.jdv_object_altrep <- function(x) {
+  isTRUE(.Call(C_jdv_tree_altrep, x))
+}
+
+# Whether `x` is a vector of `type` that can be read without calling any
+# method: it has no attributes and is not ALTREP.
+.jdv_object_plain <- function(x, type) {
+  identical(typeof(x), type) && is.null(attributes(x)) && !.jdv_object_altrep(x)
+}
+
+# The class attribute of `x` when it is a short plain character vector, or
+# NULL. Nothing is dispatched, on `x` or on the attribute.
+.jdv_object_class <- function(x) {
+  value <- attr(x, "class", exact = TRUE)
+  if (
+    !.jdv_object_plain(value, "character") ||
+      length(value) < 1L ||
+      length(value) > 64L ||
+      anyNA(value) ||
+      sum(nchar(value, type = "bytes")) > 4096L
+  ) {
+    return(NULL)
+  }
+  value
+}
+
+# The deparsed code of `x`, bounded in lines. `deparse()` does not dispatch on
+# the class of the value and does not evaluate it. One line more than the bound
+# is requested so that a cut is noticed.
 .jdv_object_deparse <- function(x) {
-  lines <- deparse(x, width.cutoff = 80L, nlines = .jdv_object_deparse_lines)
-  paste(lines, collapse = "\n")
+  bound <- .jdv_object_deparse_lines
+  lines <- deparse(x, width.cutoff = 80L, nlines = bound + 1L)
+  truncated <- length(lines) > bound
+  if (truncated) {
+    lines <- lines[seq_len(bound)]
+  }
+  list(text = paste(lines, collapse = "\n"), truncated = truncated)
+}
+
+# Read a binding of `env` only when it is stored as a value: an active binding
+# or a promise that has not been forced is not run. Returns the read status
+# and the value.
+.jdv_object_stored <- function(env, name) {
+  .jdv_tree_binding_read(env, name)
+}
+
+# Bytes `from` to `to` of one line, or NULL when they do not start and end at a
+# complete UTF-8 character.
+.jdv_object_slice <- function(line, from, to) {
+  raw <- charToRaw(line)
+  if (from < 1L || to < from || to > length(raw)) {
+    return(NULL)
+  }
+  continues <- function(byte) {
+    bitwAnd(as.integer(byte), 0xC0L) == 0x80L
+  }
+  if (
+    continues(raw[[from]]) || (to < length(raw) && continues(raw[[to + 1L]]))
+  ) {
+    return(NULL)
+  }
+  rawToChar(raw[from:to])
 }
 
 # The source text of a closure from the source reference kept in memory, or
-# NULL when there is none. The source file is never read.
+# NULL when there is none or it cannot be read exactly. Only values already
+# stored in the source file environment are read: the source file is never
+# read, and active bindings and promises there are not run.
 .jdv_object_srcref_text <- function(x) {
   srcref <- attr(x, "srcref", exact = TRUE)
-  if (!is.integer(srcref) || length(srcref) < 6L || anyNA(srcref[1:6])) {
+  if (!identical(typeof(srcref), "integer") || .jdv_object_altrep(srcref)) {
     return(NULL)
   }
   srcfile <- attr(srcref, "srcfile", exact = TRUE)
-  if (!is.environment(srcfile)) {
+  numbers <- unclass(srcref)
+  attributes(numbers) <- NULL
+  if (length(numbers) < 6L || anyNA(numbers[1:6]) || !is.environment(srcfile)) {
     return(NULL)
   }
-  lines <- get0("lines", envir = srcfile, inherits = FALSE)
-  if (!is.character(lines) || anyNA(lines)) {
+  stored <- c("value", "forced")
+  lines <- .jdv_object_stored(srcfile, "lines")
+  fixed <- .jdv_object_stored(srcfile, "fixedNewlines")
+  if (
+    !lines$status %in% stored ||
+      !.jdv_object_plain(lines$value, "character") ||
+      !(identical(fixed$status, "unbound") ||
+        (fixed$status %in% stored && .jdv_object_plain(fixed$value, "logical")))
+  ) {
     return(NULL)
   }
-  if (!isTRUE(get0("fixedNewlines", envir = srcfile, inherits = FALSE))) {
+  lines <- lines$value
+  fixed <- fixed$value
+  first <- numbers[[1L]]
+  last <- numbers[[3L]]
+  if (first < 1L || last < first) {
+    return(NULL)
+  }
+  if (!isTRUE(fixed)) {
+    # Lines may hold several lines each; only those up to `last` are split.
+    lines <- lines[seq_len(min(last, length(lines)))]
     lines <- unlist(strsplit(paste0(lines, "\n"), "\n", fixed = TRUE))
   }
-  first <- srcref[[1L]]
-  last <- srcref[[3L]]
-  if (first < 1L || last < first || last > length(lines)) {
+  if (last > length(lines)) {
     return(NULL)
   }
   selected <- lines[first:last]
-  count <- length(selected)
-  selected[[count]] <- substr(selected[[count]], 1L, srcref[[6L]])
-  selected[[1L]] <- substr(selected[[1L]], srcref[[5L]], nchar(selected[[1L]]))
-  text <- paste(selected, collapse = "\n")
-  if (!validUTF8(enc2utf8(text))) {
+  if (anyNA(selected) || !all(validUTF8(selected))) {
     return(NULL)
   }
+  # Byte positions, not columns, since a tab or a wide character takes more
+  # than one column.
+  count <- length(selected)
+  if (count == 1L) {
+    pieces <- list(.jdv_object_slice(selected, numbers[[2L]], numbers[[4L]]))
+  } else {
+    head <- selected[[1L]]
+    pieces <- c(
+      list(.jdv_object_slice(head, numbers[[2L]], nchar(head, type = "bytes"))),
+      as.list(selected[-c(1L, count)]),
+      list(.jdv_object_slice(selected[[count]], 1L, numbers[[4L]]))
+    )
+  }
+  if (any(vapply(pieces, is.null, logical(1L)))) {
+    return(NULL)
+  }
+  text <- paste(unlist(pieces), collapse = "\n")
+  Encoding(text) <- "UTF-8"
   text
 }
 
 # A description of the type of `x` that calls no method: the type, and the
-# class attribute, stored length, and dim attribute when they are cheap to
-# read. A stored length is not the number of rows of a table or of a stream.
+# class attribute, stored length, and dim attribute when they can be read
+# without running code. A stored length is not the number of rows of a table
+# or of a stream.
 .jdv_object_type_text <- function(x) {
-  lines <- paste0("type: ", typeof(x))
-  class_attribute <- attr(x, "class", exact = TRUE)
-  if (
-    is.character(class_attribute) &&
-      length(class_attribute) >= 1L &&
-      length(class_attribute) <= 64L &&
-      !anyNA(class_attribute) &&
-      sum(nchar(class_attribute, type = "bytes")) <= 4096L
-  ) {
+  type <- typeof(x)
+  lines <- paste0("type: ", type)
+  class_attribute <- .jdv_object_class(x)
+  if (!is.null(class_attribute)) {
     lines <- c(
       lines,
       paste0("class: ", paste(class_attribute, collapse = ", "))
     )
   }
-  if (
-    !is.object(x) &&
-      typeof(x) %in%
-        c(
-          "logical",
-          "integer",
-          "double",
-          "complex",
-          "character",
-          "raw",
-          "list",
-          "expression"
-        )
-  ) {
+  vector_types <- c(
+    "logical",
+    "integer",
+    "double",
+    "complex",
+    "character",
+    "raw",
+    "list",
+    "expression"
+  )
+  if (type %in% vector_types && !is.object(x) && !.jdv_object_altrep(x)) {
     lines <- c(lines, paste0("length: ", format(length(x), scientific = FALSE)))
   }
   dims <- attr(x, "dim", exact = TRUE)
-  if (is.integer(dims) && length(dims) <= 32L && !anyNA(dims)) {
+  if (
+    .jdv_object_plain(dims, "integer") && length(dims) <= 32L && !anyNA(dims)
+  ) {
     lines <- c(lines, paste0("dim: ", paste(dims, collapse = " x ")))
   }
   paste(lines, collapse = "\n")
@@ -145,23 +237,37 @@
 
 # The built-in representations of `x`, in the recommended order.
 .jdv_object_builtin <- function(x) {
-  source <- function(text) {
-    .jdv_object_representation("jdv.source", text, language = "r")
+  source <- function(deparsed) {
+    .jdv_object_representation(
+      "jdv.source",
+      deparsed$text,
+      language = "r",
+      truncated = deparsed$truncated
+    )
   }
-  text <- function(text) {
-    .jdv_object_representation("jdv.text", text)
+  text <- function(text, truncated = FALSE) {
+    .jdv_object_representation("jdv.text", text, truncated = truncated)
   }
-  class_attribute <- attr(x, "class", exact = TRUE)
   switch(
     typeof(x),
-    closure = list(source(
-      .jdv_object_srcref_text(x) %||% .jdv_object_deparse(x)
-    )),
+    closure = {
+      kept <- .jdv_object_srcref_text(x)
+      list(source(
+        if (is.null(kept)) {
+          .jdv_object_deparse(x)
+        } else {
+          list(text = kept, truncated = FALSE)
+        }
+      ))
+    },
     builtin = ,
-    special = list(text(.jdv_object_deparse(x))),
+    special = {
+      deparsed <- .jdv_object_deparse(x)
+      list(text(deparsed$text, deparsed$truncated))
+    },
     symbol = ,
     expression = list(source(.jdv_object_deparse(x))),
-    language = if ("quosure" %in% class_attribute) {
+    language = if ("quosure" %in% .jdv_object_class(x)) {
       list(
         source(.jdv_object_deparse(.subset2(x, 2L))),
         text("The environment of this quosure is not shown.")
@@ -174,12 +280,17 @@
 }
 
 # Build the representations of `x`. A built-in representation that cannot be
-# generated falls back to the description of the type.
+# generated falls back to the description of the type, and that to the type
+# alone.
 .jdv_object_generate <- function(x) {
   tryCatch(
     .jdv_object_builtin(x),
     error = function(error) {
-      list(.jdv_object_representation("jdv.text", .jdv_object_type_text(x)))
+      text <- tryCatch(
+        .jdv_object_type_text(x),
+        error = function(error) paste0("type: ", typeof(x))
+      )
+      list(.jdv_object_representation("jdv.text", text))
     }
   )
 }
@@ -190,14 +301,16 @@
   if (nchar(text, type = "bytes") <= bytes) {
     return(text)
   }
-  raw <- charToRaw(text)[seq_len(max(0, bytes))]
-  # Drop the continuation bytes of a character that does not fit.
-  end <- length(raw)
-  while (end > 0L && bitwAnd(as.integer(raw[[end]]), 0xC0L) == 0x80L) {
+  raw <- charToRaw(text)
+  end <- max(0L, as.integer(floor(bytes)))
+  # When the first byte left out continues a character, leave out that whole
+  # character.
+  while (end > 0L && bitwAnd(as.integer(raw[[end + 1L]]), 0xC0L) == 0x80L) {
     end <- end - 1L
   }
-  if (end > 0L && as.integer(raw[[end]]) >= 0xC0L) {
-    end <- end - 1L
+  if (end > 0L) {
+    # The byte that starts the character left out.
+    end <- end - (bitwAnd(as.integer(raw[[end + 1L]]), 0xC0L) == 0x80L)
   }
   raw <- raw[seq_len(end)]
   newlines <- which(raw == as.raw(10L))
@@ -222,16 +335,31 @@
   representation
 }
 
+.jdv_object_too_large <- function() {
+  query_error(
+    "limit_exceeded",
+    "The object view does not fit the message limit."
+  )
+}
+
 # Keep the text of all representations within the text limit, cutting the
-# later ones first. The first representation is the required plain text one.
+# later ones first. A representation whose text is cut away entirely is
+# dropped; at least one must remain.
 .jdv_object_fit_text <- function(representations, limit) {
   remaining <- limit
-  for (index in seq_along(representations)) {
-    representation <- .jdv_object_truncate(representations[[index]], remaining)
-    representations[[index]] <- representation
-    remaining <- max(0, remaining - nchar(representation$data, type = "bytes"))
+  kept <- list()
+  for (representation in representations) {
+    cut <- .jdv_object_truncate(representation, remaining)
+    if (nzchar(representation$data) && !nzchar(cut$data)) {
+      next
+    }
+    kept[[length(kept) + 1L]] <- cut
+    remaining <- max(0, remaining - nchar(cut$data, type = "bytes"))
   }
-  representations
+  if (!length(kept)) {
+    .jdv_object_too_large()
+  }
+  kept
 }
 
 .jdv_object_wire <- function(representations) {
@@ -241,12 +369,20 @@
   }))
 }
 
+# What the descriptor says about the value: read once, when the view opens.
+.jdv_object_facts <- function(x) {
+  list(
+    type = typeof(x),
+    class = tryCatch(.jdv_object_class(x), error = function(error) NULL)
+  )
+}
+
 .jdv_object_descriptor <- function(
   id,
   generation,
   title,
   parent,
-  value,
+  facts,
   reason,
   representations
 ) {
@@ -259,17 +395,10 @@
     title = title,
     reason = reason,
     representations = .jdv_object_wire(representations),
-    type = typeof(value)
+    type = facts$type
   )
-  class_attribute <- attr(value, "class", exact = TRUE)
-  if (
-    is.character(class_attribute) &&
-      length(class_attribute) >= 1L &&
-      length(class_attribute) <= 64L &&
-      !anyNA(class_attribute) &&
-      sum(nchar(class_attribute, type = "bytes")) <= 4096L
-  ) {
-    params$class <- jdv_json_array(as.list(class_attribute))
+  if (!is.null(facts$class)) {
+    params$class <- jdv_json_array(as.list(facts$class))
   }
   if (!is.null(parent)) {
     params$parent <- parent$id
@@ -277,64 +406,105 @@
   list(method = "view/open", params = jdv_json_object(params))
 }
 
-# Encode the descriptor so that the view/open notification and the response
-# that opens the view each fit the message limit. Optional representations of
-# lower priority are dropped first, then the remaining text is cut. Only the
-# text already generated is reused.
+# Encode the descriptor so that the view/open notification, with `reserve`
+# bytes to spare, fits the message limit. Optional representations of lower
+# priority are dropped first, then the text of the first one is cut to the
+# longest prefix that fits once encoded. Only the text already generated is
+# reused. The response that opens the view repeats the descriptor in an
+# envelope; the caller passes the difference in size as `reserve`.
 .jdv_object_encode <- function(
   id,
   generation,
   title,
   parent,
-  value,
+  facts,
   reason,
-  representations
+  representations,
+  reserve = 0
 ) {
-  limit <- .jdv_object_message_limit()
-  # The response repeats the descriptor inside an envelope with an id of at
-  # most 128 bytes and its warnings; keep room for them. A response that still
-  # does not fit fails when it is encoded, before the view/open is sent.
-  envelope <- 512
+  limit <- .jdv_object_message_limit() - reserve
+  if (limit < 1) {
+    .jdv_object_too_large()
+  }
   representations <- .jdv_object_fit_text(
     representations,
     .jdv_object_text_limit
   )
-  repeat {
+  build <- function(representations) {
     descriptor <- .jdv_object_descriptor(
       id,
       generation,
       title,
       parent,
-      value,
+      facts,
       reason,
       representations
     )
-    open <- .jdv_json_encode(descriptor, .Machine$integer.max)
-    size <- nchar(open, type = "bytes")
-    if (size + envelope <= limit) {
-      return(list(open = open, descriptor = descriptor))
+    # Escaping can take six bytes for one byte of text.
+    open <- tryCatch(
+      .jdv_json_encode(
+        descriptor,
+        limit,
+        work_limit = max(.jdv_page_work_bytes(), 8 * limit)
+      ),
+      jdv_error_limit_exceeded = function(error) NULL
+    )
+    if (is.null(open)) {
+      return(NULL)
     }
-    if (length(representations) > 1L) {
-      representations <- representations[-length(representations)]
-      next
-    }
-    text <- representations[[1L]]$data
-    text_bytes <- nchar(text, type = "bytes")
-    if (!text_bytes) {
-      query_error(
-        "limit_exceeded",
-        "The object view does not fit the message limit."
-      )
-    }
-    over <- size + envelope - limit
-    target <- max(0, text_bytes - over - max(64, text_bytes %/% 8))
-    shorter <- .jdv_object_truncate(representations[[1L]], target)
-    if (!nzchar(shorter$data)) {
-      query_error(
-        "limit_exceeded",
-        "The object view does not fit the message limit."
-      )
-    }
-    representations[[1L]] <- shorter
+    list(
+      open = open,
+      descriptor = descriptor,
+      representations = representations
+    )
   }
+  repeat {
+    built <- build(representations)
+    if (!is.null(built)) {
+      return(built)
+    }
+    if (length(representations) == 1L) {
+      break
+    }
+    representations <- representations[-length(representations)]
+  }
+  # The escaped size of text is not proportional to its bytes, so search for
+  # the longest prefix that fits.
+  first <- representations[[1L]]
+  low <- 1
+  high <- nchar(first$data, type = "bytes") - 1
+  best <- NULL
+  while (low <= high) {
+    middle <- (low + high) %/% 2
+    candidate <- representations
+    candidate[[1L]] <- .jdv_object_truncate(first, middle)
+    built <- if (nzchar(candidate[[1L]]$data)) build(candidate) else NULL
+    if (is.null(built)) {
+      high <- middle - 1
+    } else {
+      best <- built
+      low <- middle + 1
+    }
+  }
+  if (is.null(best)) {
+    .jdv_object_too_large()
+  }
+  best
+}
+
+# Make the response that opens an object view fit the message limit as well
+# as its view/open notification, rebuilding both from the representations
+# when the response envelope (its id and warnings) is larger than that of the
+# notification.
+.jdv_object_response <- function(response, rebuild) {
+  skeleton <- response
+  skeleton$result <- jdv_json_object()
+  bytes <- function(x) {
+    nchar(.jdv_json_encode(x, .Machine$integer.max), type = "bytes")
+  }
+  reserve <- bytes(skeleton) -
+    bytes(list(method = "view/open", params = jdv_json_object()))
+  rebuilt <- rebuild(max(0, reserve))
+  response$result <- rebuilt$descriptor$params
+  list(response = response, open = rebuilt$open)
 }

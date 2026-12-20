@@ -1033,17 +1033,19 @@
     )
     open <- .jdv_json_encode(descriptor, .jdv_max_message_bytes())
   } else {
+    facts <- .jdv_object_facts(x)
     encoded <- .jdv_object_encode(
       id,
       generation,
       title,
       parent,
-      x,
+      facts,
       reason,
       representations
     )
     descriptor <- encoded$descriptor
     open <- encoded$open
+    fitted <- encoded$representations
   }
   .jdv_assert_active()
 
@@ -1125,7 +1127,29 @@
     }
     parent$children <- c(parent$children, id)
   }
-  list(id = id, generation = generation, open = open, descriptor = descriptor)
+  registered <- list(
+    id = id,
+    generation = generation,
+    open = open,
+    descriptor = descriptor
+  )
+  if (!is.null(representations)) {
+    # Encode the view again with room to spare, from the same representations,
+    # when the response that opens it needs more room than the notification.
+    registered$rebuild <- function(reserve) {
+      .jdv_object_encode(
+        id,
+        generation,
+        title,
+        parent,
+        facts,
+        reason,
+        fitted,
+        reserve
+      )
+    }
+  }
+  registered
 }
 
 .jdv_tree_register_child <- function(

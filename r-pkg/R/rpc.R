@@ -1759,6 +1759,7 @@ jdv_register <- function(
     attr(result, "jdv_child_id") <- registered$id
     # The child's view/open is queued only once the response is final.
     attr(result, "jdv_child_open") <- registered$open
+    attr(result, "jdv_child_rebuild") <- registered$rebuild
     committed <- TRUE
     return(result)
   }
@@ -2116,10 +2117,16 @@ jdv_rpc_response <- function(request) {
   work_budget <- if (is.list(result)) attr(result, "jdv_work_budget") else NULL
   child_id <- if (is.list(result)) attr(result, "jdv_child_id") else NULL
   child_open <- if (is.list(result)) attr(result, "jdv_child_open") else NULL
+  child_rebuild <- if (is.list(result)) {
+    attr(result, "jdv_child_rebuild")
+  } else {
+    NULL
+  }
   if (is.list(result)) {
     attr(result, "jdv_work_budget") <- NULL
     attr(result, "jdv_child_id") <- NULL
     attr(result, "jdv_child_open") <- NULL
+    attr(result, "jdv_child_rebuild") <- NULL
   }
   if (inherits(result, "jdv_binary_result")) {
     result <- tryCatch(
@@ -2178,10 +2185,17 @@ jdv_rpc_response <- function(request) {
       "Additional warnings were omitted."
     ))
   }
+  # The response that opens an object view has the same limit as its view/open.
+  response_limit <- if (is.null(child_rebuild)) {
+    .jdv_max_message_bytes()
+  } else {
+    .jdv_object_message_limit()
+  }
   encode_response <- function(value) {
     tryCatch(
       .jdv_json_encode(
         value,
+        limit = response_limit,
         work_limit = if (is.environment(work_budget)) {
           .jdv_budget_remaining(work_budget)
         } else {
@@ -2214,7 +2228,22 @@ jdv_rpc_response <- function(request) {
     }
     encoded
   }
-  encoded <- encode_page(response)
+  prepared <- NULL
+  if (!is.null(child_rebuild) && !inherits(result, "error")) {
+    prepared <- tryCatch(
+      .jdv_object_response(response, child_rebuild),
+      error = function(e) e
+    )
+    if (!inherits(prepared, "error")) {
+      response <- prepared$response
+      child_open <- prepared$open
+    }
+  }
+  encoded <- if (inherits(prepared, "error")) {
+    prepared
+  } else {
+    encode_page(response)
+  }
   if (
     inherits(encoded, "jdv_query_error") &&
       encoded$code == "limit_exceeded" &&

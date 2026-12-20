@@ -322,6 +322,13 @@ SEXP C_jdv_tree_same(SEXP x, SEXP y)
     return Rf_ScalarLogical(x == y);
 }
 
+/* Whether `x` is an ALTREP object, whose length or elements may be computed
+ * by code of the package that made it. */
+SEXP C_jdv_tree_altrep(SEXP x)
+{
+    return Rf_ScalarLogical(ALTREP(x));
+}
+
 SEXP C_jdv_tree_scalar_text(SEXP x)
 {
     if (!tree_vector_type(TYPEOF(x)) || TYPEOF(x) == VECSXP ||
