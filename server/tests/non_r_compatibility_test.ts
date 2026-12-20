@@ -393,7 +393,7 @@ class RawWebSocket {
       String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))),
     );
     await socket.#write(new TextEncoder().encode(
-      `GET /ws HTTP/1.1\r\nHost: ${url.host}\r\nOrigin: ${url.origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+      `GET /ws?view_kinds=grid,tree,object HTTP/1.1\r\nHost: ${url.host}\r\nOrigin: ${url.origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
     ));
     const response = await socket.#readHeaders();
     if (!response.startsWith("HTTP/1.1 101 ")) {

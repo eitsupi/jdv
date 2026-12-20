@@ -126,6 +126,29 @@
               <button id="tree-next" type="button">Next</button>
             </div>
           </section>
+          <section id="object-viewer" aria-label="Object viewer" hidden>
+            <div class="table-heading">
+              <div>
+                <h2 id="object-title"></h2>
+                <p id="object-meta" class="muted"></p>
+              </div>
+              <button id="object-parent-return" type="button" hidden>
+            Back to parent
+          </button>
+            </div>
+            <div id="object-controls" class="control-row">
+              <label id="object-choice-label" for="object-choice">Show</label>
+              <select id="object-choice"></select>
+              <span id="object-type" class="muted"></span>
+              <span id="object-language" class="object-language muted"
+                hidden></span>
+            </div>
+            <p id="object-truncated" class="object-notice" hidden>
+          The producer cut this content short.
+        </p>
+            <p id="object-error" class="object-notice" role="alert" hidden></p>
+            <pre id="object-content" aria-label="Object content"></pre>
+          </section>
         </div>
       </div>
     </main>

@@ -54,6 +54,11 @@ available. If neither cache retains the page, inspection reports that state
 without advancing the R stream. Only the active inspected page is decoded for
 the tree view, and closing or leaving the inspector releases that tree handle.
 
+Object views are classified by `object_view.js`, which has no DOM dependency: it
+checks the descriptor format and the representation rules, and chooses one
+displayable representation per type in the order the types first have one.
+`app.js` renders the chosen representation with `textContent` only.
+
 The Resource Tree explorer is implemented in `app.js` with its bookkeeping in
 `resource_tree.js`, which has no DOM dependency so unit tests can exercise it.
 It appears only for sessions whose `hello` declared

@@ -34,6 +34,40 @@ const BINARY_PREFIX_BYTES = 4;
 const MAX_NODE_ID_BYTES = 16_384;
 const encoder = new TextEncoder();
 
+/**
+ * The view kinds the hub may deliver to a browser. The discovery file declares
+ * them to producers, and a browser is attached only if it declares that it
+ * displays all of them, because a view opened later must not reach a page
+ * that cannot show it.
+ */
+export const HOST_VIEW_KINDS: readonly string[] = ["grid", "tree", "object"];
+
+const MAX_DECLARED_VIEW_KINDS = 16;
+const VIEW_KIND_NAME = /^[a-z][a-z0-9_-]{0,63}$/;
+
+/**
+ * Checks the view kinds a browser declares in the `view_kinds` query
+ * parameter of its WebSocket URL: exactly one parameter holding a
+ * comma-separated list of distinct names. Unknown names are allowed. Returns
+ * whether the declaration is well formed and includes every kind in
+ * `required`.
+ */
+export function acceptsViewKinds(
+  query: URLSearchParams,
+  required: readonly string[] = HOST_VIEW_KINDS,
+): boolean {
+  const values = query.getAll("view_kinds");
+  if (values.length !== 1) return false;
+  const names = values[0].split(",");
+  if (names.length > MAX_DECLARED_VIEW_KINDS) return false;
+  const declared = new Set<string>();
+  for (const name of names) {
+    if (!VIEW_KIND_NAME.test(name) || declared.has(name)) return false;
+    declared.add(name);
+  }
+  return required.every((kind) => declared.has(kind));
+}
+
 interface ProducerLimits {
   unackedFrames: number;
   unackedBytes: number;

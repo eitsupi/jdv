@@ -4,6 +4,7 @@ import app from "./web/app.js" with { type: "text" };
 import arrowPageCache from "./web/arrow_page_cache.js" with { type: "text" };
 import arrowTree from "./web/arrow_tree.js" with { type: "text" };
 import resourceTree from "./web/resource_tree.js" with { type: "text" };
+import objectView from "./web/object_view.js" with { type: "text" };
 import styles from "./web/style.css" with { type: "text" };
 import queryClient from "./web/jdv_query.js" with { type: "text" };
 import sequentialClient from "./web/sequential.js" with { type: "text" };
@@ -26,7 +27,12 @@ import arrowLicense from "./web/vendor/APACHE-ARROW-JS-LICENSE.txt" with {
 import arrowNotice from "./web/vendor/APACHE-ARROW-JS-NOTICE.txt" with {
   type: "text",
 };
-import { type BrowserClient, Hub } from "./hub.ts";
+import {
+  acceptsViewKinds,
+  type BrowserClient,
+  HOST_VIEW_KINDS,
+  Hub,
+} from "./hub.ts";
 import { join } from "node:path";
 import {
   cacheDirectory,
@@ -46,6 +52,12 @@ interface Options extends StreamCacheOptions {
 const encoder = new TextEncoder();
 const MAX_BROWSER_MESSAGE_BYTES = 64 * 1024;
 const MAX_BROWSER_BUFFERED_BYTES = 32 * 1024 * 1024;
+const RELOAD_REQUIRED = {
+  type: "error",
+  code: "reload_required",
+  message:
+    "This page is out of date. Reload the page to view data from this host.",
+};
 
 interface BrowserSocket {
   readonly readyState: number;
@@ -176,6 +188,7 @@ export async function startServer(options: Options = parseOptions()): Promise<{
         instance,
         socketPath: producerListener.socketPath,
         httpUrl: advertisedUrl,
+        host: { view_kinds: HOST_VIEW_KINDS },
       }),
     );
 
@@ -266,6 +279,24 @@ function handleHttp(
     }
     const { socket, response } = Deno.upgradeWebSocket(request);
     socket.binaryType = "arraybuffer";
+    if (!acceptsViewKinds(url.searchParams)) {
+      // A page that cannot display every view kind the hub may deliver, such
+      // as one loaded from an older host, is told to reload and is never
+      // attached: it receives no welcome and its messages are not read.
+      socket.onopen = () => {
+        try {
+          socket.send(JSON.stringify(RELOAD_REQUIRED));
+        } catch {
+          // The close below still tells a current page to reload.
+        }
+        try {
+          socket.close(4000, "reload_required");
+        } catch {
+          // The socket is already closing.
+        }
+      };
+      return response;
+    }
     const client = createBrowserClient(socket, (client) => hub.detach(client));
     socket.onopen = () => hub.attach(client);
     socket.onmessage = (event) => {
@@ -314,6 +345,10 @@ function handleHttp(
     },
     "/assets/resource_tree.js": {
       body: resourceTree,
+      type: "text/javascript; charset=utf-8",
+    },
+    "/assets/object_view.js": {
+      body: objectView,
       type: "text/javascript; charset=utf-8",
     },
     "/assets/style.css": { body: styles, type: "text/css; charset=utf-8" },
