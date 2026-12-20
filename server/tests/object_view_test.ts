@@ -129,6 +129,10 @@ Deno.test("invalid representations make the descriptor invalid", () => {
       "a representation media type is not valid",
     ],
     [
+      [{ ...plain, media_type: "text/plain\n" }],
+      "a representation media type is not valid",
+    ],
+    [
       [{ type: "jdv.text", media_type: "text/plain" }],
       "a representation has no data",
     ],
@@ -159,6 +163,10 @@ Deno.test("invalid representations make the descriptor invalid", () => {
     ],
     [
       [{ ...plain, metadata: { language: "r lang" } }],
+      "a representation language is not valid",
+    ],
+    [
+      [{ ...plain, metadata: { language: "r\n" } }],
       "a representation language is not valid",
     ],
     [
