@@ -1125,12 +1125,16 @@ local({
       )
       ready_path <- tempfile("jdv-transport-ready-")
       result_path <- tempfile("jdv-transport-result-")
+      control_path <- tempfile("jdv-transport-control-")
+      # The host never reads, and holds the connection until the control file
+      # exists, so only the send timeout can end the open.
       host <- run_mock_host(
         socket_path,
         ready_path,
         result_path,
         "silent",
-        1024^2
+        1024^2,
+        control_path = control_path
       )
       old_address <- getOption("jdv.address")
       old_timeout <- getOption("jdv.transport.send_timeout_ms")
@@ -1142,6 +1146,7 @@ local({
             jdv.address = old_address,
             jdv.transport.send_timeout_ms = old_timeout
           )
+          file.create(control_path)
           if (host$is_alive()) {
             host$kill()
           }
@@ -1150,23 +1155,34 @@ local({
             socket_path,
             ready_path,
             result_path,
-            paste0(result_path, ".closed")
+            control_path,
+            paste0(result_path, ".timeout")
           ))
         },
         add = TRUE
       )
 
       expect_true(wait_for_file(ready_path))
+      # Large enough to fill the socket buffers, yet within the work budget
+      # of a snapshot, so that the open fails while sending, not while it is
+      # registered. Built before the clock starts.
+      value <- data.frame(value = strrep("x", 1024^2))
       started <- proc.time()[["elapsed"]]
-      error <- tryCatch(
-        jdv_view(
-          data.frame(value = strrep("x", 8 * 1024^2)),
-          mode = "snapshot"
-        ),
-        error = identity
-      )
+      error <- tryCatch(jdv_view(value, mode = "snapshot"), error = identity)
       elapsed <- proc.time()[["elapsed"]] - started
+      state <- jdv_connection()
+      info <- paste0(
+        "elapsed ",
+        format(elapsed),
+        " s; error: ",
+        if (inherits(error, "error")) conditionMessage(error) else "none",
+        "; reason: ",
+        format(state$last_disconnect_reason)
+      )
       expect_s3_class(error, "error")
+      expect_match(conditionMessage(error), "send", info = info)
+      expect_identical(state$last_disconnect_reason, "send_failed", info = info)
+      expect_false(file.exists(paste0(result_path, ".timeout")), info = info)
       expect_lt(elapsed, 3)
       expect_length(ls(.jdv_state$entries, all.names = TRUE), 0L)
       jdv_rpc(NULL)
@@ -1623,7 +1639,22 @@ local({
     host$wait_ready <- function() {
       wait_for_file(host$ready)
     }
+    host$alive <- function() {
+      process$is_alive()
+    }
     host
+  }
+
+  # Polls jdv until `done()` is true or `timeout` seconds have passed, and
+  # returns `done()`. Requests run at an event gate or an explicit poll, and
+  # tests are not idle.
+  poll_until <- function(done, timeout = 10) {
+    deadline <- proc.time()[["elapsed"]] + timeout
+    while (!done() && proc.time()[["elapsed"]] < deadline) {
+      jdv_rpc(NULL)
+      Sys.sleep(0.01)
+    }
+    done()
   }
 
   lifecycle_messages <- function(host, count = 0L, timeout = 10) {
@@ -1716,16 +1747,30 @@ local({
       expect_true(host$wait_ready())
       jdv_view(mtcars, title = "life-host-close")
       expect_identical(lifecycle_messages(host, 2L), c("hello", "view/open"))
-      file.create(host$control)
-      # Requests run at an event gate or an explicit poll; tests are not idle.
-      deadline <- Sys.time() + 5
-      while (
-        !file.exists(paste0(host$result, ".eof")) && Sys.time() < deadline
-      ) {
-        jdv_rpc(NULL)
-        Sys.sleep(0.01)
-      }
-      expect_true(file.exists(paste0(host$result, ".eof")))
+      expect_true(file.create(host$control))
+      # Wait for the response and then for the end of the connection, each
+      # with its own deadline: the host records each of them in a file, which
+      # can take a while on a loaded machine.
+      responded <- poll_until(function() {
+        length(lifecycle_messages(host, 0L)) >= 3L
+      })
+      eof <- poll_until(function() file.exists(paste0(host$result, ".eof")))
+      info <- paste0(
+        "messages: ",
+        paste(lifecycle_messages(host, 0L), collapse = ", "),
+        "; connection: ",
+        jdv_connection()$state,
+        "; host alive: ",
+        host$alive()
+      )
+      expect_true(responded, info = info)
+      expect_true(eof, info = info)
+      # The host saw the end of the connection after the three messages.
+      expect_identical(
+        jsonlite::fromJSON(paste0(host$result, ".eof")),
+        3L,
+        info = info
+      )
       # The response reaches the host before the peer sees EOF.
       expect_identical(
         lifecycle_messages(host, 3L),
@@ -1761,17 +1806,15 @@ local({
     jdv_connect()
     jdv_view(mtcars, title = "life-host-close-persistent")
     expect_identical(lifecycle_messages(host, 2L), c("hello", "view/open"))
-    file.create(host$control)
-    messages <- NULL
-    deadline <- Sys.time() + 5
-    while (length(messages) < 3L && Sys.time() < deadline) {
-      jdv_rpc(NULL)
-      Sys.sleep(0.01)
-      messages <- jsonlite::fromJSON(
-        host$result,
-        simplifyVector = FALSE
-      )$messages
-    }
+    expect_true(file.create(host$control))
+    expect_true(poll_until(function() {
+      length(lifecycle_messages(host, 0L)) >= 3L
+    }))
+    messages <- jsonlite::fromJSON(host$result, simplifyVector = FALSE)$messages
+    expect_identical(
+      lifecycle_messages(host),
+      c("hello", "view/open", "response")
+    )
     expect_identical(messages[[3L]]$id, "host-close-1")
     expect_true(jdv_connection()$connected)
     expect_false(file.exists(paste0(host$result, ".eof")))

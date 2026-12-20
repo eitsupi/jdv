@@ -116,7 +116,17 @@ def main():
         with connection:
             stream = JSONLStream(connection)
             if args.scenario == "silent":
-                time.sleep(2)
+                # Never read. With a control file, hold the connection until R
+                # creates it, so that R cannot pass by seeing the host leave;
+                # a marker records a host that gave up waiting instead.
+                if not args.control:
+                    time.sleep(2)
+                    return
+                deadline = time.monotonic() + 15
+                while not os.path.exists(args.control) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                if not os.path.exists(args.control):
+                    write_result(args.result + ".timeout", True)
                 return
             hello_line = stream.readline()
             opened_line = stream.readline()
