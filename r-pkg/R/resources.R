@@ -872,8 +872,7 @@
 # itself, so the entries of the previous scan are reused. A fingerprint from C
 # (see C_jdv_resources_fingerprint) records, for a binding whose entry is
 # decided by a few stored facts, its read status, type and stored length, or
-# for a plain data frame its column count and the form and size of its stored
-# row names. An entry is reused only when the binding has the same name and a
+# for a plain data frame its column and row counts. An entry is reused only when the binding has the same name and a
 # nonzero fingerprint equal to the one taken from the read the entry was built
 # from; every other binding, such as an object with a class or `dim`, an S4
 # object, an environment or a table of another package, is described again

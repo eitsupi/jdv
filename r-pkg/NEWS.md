@@ -21,8 +21,8 @@
   each top-level command R used to describe every variable again. It now
   reuses the description of a variable with an ASCII name whose value has no
   class, `dim` or S4 bit (or is a plain data frame) when its type, stored
-  length and read state, or the data frame's column count and stored row
-  names, are unchanged. Other variables, such as objects with a class, and all
+  length and read state, or the data frame's column and row counts, are
+  unchanged. Other variables, such as objects with a class, and all
   variables when the watch starts are described as before. What is reported as
   a change is unchanged.
 - The resource tree now lists what is inside a variable: the elements of lists
