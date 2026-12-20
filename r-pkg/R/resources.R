@@ -924,8 +924,9 @@
   # entry once more and describe again those that no longer match, until a
   # pass describes only fingerprinted bindings, which runs no method; the
   # entries then agree with the bindings as the scan ends. Methods that keep
-  # changing bindings end the checks after a few passes, and the cache is then
-  # dropped, so that the next scan describes everything again.
+  # changing bindings end the checks after a few passes: the cache is then
+  # dropped and every binding is described again without it, as a scan without
+  # the cache would.
   ran_method <- any(code[!reuse] == 0L)
   passes <- 0L
   while (ran_method && passes < .jdv_resources_scan_passes) {
@@ -945,7 +946,7 @@
   }
   if (ran_method) {
     .jdv_state$res_cache <- NULL
-    return(entries)
+    return(lapply(names, .jdv_resource_child))
   }
   .jdv_state$res_cache <- list(
     names = names,

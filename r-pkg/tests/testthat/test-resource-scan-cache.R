@@ -249,8 +249,12 @@ test_that("methods that keep changing bindings drop the cache", {
     "  c(1L, 1L)",
     "}"
   ))
-  .jdv_resources_scan()
+  entries <- .jdv_resources_scan()
   expect_null(.jdv_state$res_cache)
+  # The listing returned by that scan is still current: the last binding the
+  # chain turned into a table is listed as one.
+  last <- Filter(function(entry) identical(entry$label, "jdvres_t6"), entries)
+  expect_identical(last[[1L]]$kind, "table")
   # The next scan describes everything again and agrees with a full one.
   scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
   scan_cache_check()
