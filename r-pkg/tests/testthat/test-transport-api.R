@@ -2194,6 +2194,22 @@ local({
     expect_null(.jdv_session_view_kinds())
   })
 
+  test_that("an address-only host receives grid and tree views", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    jdv_connect(host$socket)
+    jdv_view(mtcars, track = FALSE)
+    jdv_view(function(x) x, track = FALSE)
+    expect_identical(
+      lifecycle_messages(host, 3L),
+      c("hello", "view/open", "view/open")
+    )
+    messages <- jsonlite::fromJSON(host$result, simplifyVector = FALSE)$messages
+    expect_identical(messages[[2L]]$params$kind, "grid")
+    expect_identical(messages[[3L]]$params$kind, "tree")
+  })
+
   test_that("jdv_view opens an object view without following the variable", {
     host <- lifecycle_host()
     on.exit(host$cleanup(), add = TRUE)

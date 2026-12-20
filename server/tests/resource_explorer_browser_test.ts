@@ -206,6 +206,10 @@ Deno.test({
         );
         assert(!current.includes("temp"));
 
+        assertEquals(
+          await count(page, '#resources [data-action="open-resource-display"]'),
+          0,
+        );
         // Open registers a grid view that the existing viewer shows.
         await clickButton(
           page,
@@ -224,6 +228,7 @@ Deno.test({
         const opens = producer.resourceRequests.filter((request) =>
           request.method === "resources/open"
         );
+        assertEquals(Object.hasOwn(opens[0].params, "display"), false);
         assertEquals(opens.map((request) => request.params.node), [
           "t:public.table_000",
         ]);
