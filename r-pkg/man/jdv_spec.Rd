@@ -1773,10 +1773,10 @@ without following environments or forcing promises. When the code holds a
 constant whose data an ALTREP class computes (reading it would run that
 class's code), or it cannot be inspected safely or within the producer's
 internal bounds, the code is not deparsed: the representation is one
-\code{jdv.text} describing the type of the value and why its code was not
-inspected. These bounds are not part of the protocol. Code written in source
-does not hold such constants: a range such as \code{1:10} is a call there, not a
-value. The description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the
+\code{jdv.text} describing the type of the value and why its code is not shown.
+These bounds are not part of the protocol. Code written in source does not
+hold such constants: a range such as \code{1:10} is a call there, not a value. The
+description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the
 class attribute, stored length, and \code{dim} attribute only when they can be
 read without calling a method and with bounded work; otherwise it gives the
 type alone. A stored length is not a row count or the number of rows left in
