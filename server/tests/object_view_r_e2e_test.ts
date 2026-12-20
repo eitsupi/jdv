@@ -170,6 +170,14 @@ Deno.test({
           () => document.querySelectorAll("#tables article").length === 2,
         );
 
+        // Let the resource rows settle before locating the first button.
+        // Their arrival can move the table list between pointer events.
+        await waitFor(
+          page,
+          () =>
+            Array.from(document.querySelectorAll("#resources .resource-label"))
+              .some((label) => label.textContent === "e2e_target"),
+        );
         await clickButton(
           page,
           "Open object",
@@ -246,12 +254,6 @@ Deno.test({
         assertEquals((await evaluate(page, shown)).objectHidden, true);
 
         // The Resource Tree prints a binding once when asked.
-        await waitFor(
-          page,
-          () =>
-            Array.from(document.querySelectorAll("#resources .resource-label"))
-              .some((label) => label.textContent === "e2e_target"),
-        );
         await clickButton(
           page,
           "Print (runs code)",

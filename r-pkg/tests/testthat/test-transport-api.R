@@ -2350,7 +2350,12 @@ local({
     )
     assign(
       "print.jdv_view_interrupted",
-      function(x, ...) rlang::interrupt(),
+      function(x, ...) {
+        signalCondition(structure(
+          list(message = "Interrupted", call = NULL),
+          class = c("interrupt", "condition")
+        ))
+      },
       envir = globalenv()
     )
     on.exit(rm("print.jdv_view_interrupted", envir = globalenv()), add = TRUE)
