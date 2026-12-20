@@ -389,6 +389,12 @@ SEXP C_jdv_object_scan(SEXP x, SEXP limits)
 {
     if (TYPEOF(limits) != REALSXP || XLENGTH(limits) != 3)
         Rf_error("invalid object scan limits");
+    for (int i = 0; i < 3; i++) {
+        double limit = REAL(limits)[i];
+        if (!R_FINITE(limit) || limit < 1.0 || limit > 1e15)
+            Rf_error("invalid object scan limits");
+    }
+    if (REAL(limits)[0] > 1e8) Rf_error("invalid object scan limits");
     double max_visits = REAL(limits)[0];
     double max_depth = REAL(limits)[1];
     double max_bytes = REAL(limits)[2];
@@ -461,7 +467,8 @@ SEXP C_jdv_object_scan(SEXP x, SEXP limits)
             if ((double)length * 4.0 > max_bytes) return Rf_mkString("limit");
             for (R_xlen_t i = 0; i < length; i++) {
                 SEXP element = STRING_ELT(node, i);
-                state.bytes += (element == NA_STRING ? 2 : LENGTH(element)) + 4;
+                state.bytes +=
+                    (element == NA_STRING ? 2.0 : (double)LENGTH(element)) + 4.0;
                 if (state.bytes > max_bytes) return Rf_mkString("limit");
             }
             break;

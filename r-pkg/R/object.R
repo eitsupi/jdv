@@ -165,7 +165,7 @@
     reason <- if (identical(status, "altrep")) {
       "Source omitted because the value contains an ALTREP object."
     } else {
-      "Source omitted because the value exceeds the inspection limit."
+      "Source omitted because the value could not be inspected safely within the inspection limits."
     }
     return(list(omitted = reason))
   }

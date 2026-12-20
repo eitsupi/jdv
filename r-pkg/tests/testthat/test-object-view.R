@@ -253,6 +253,28 @@ local({
     expect_identical(.jdv_object_builtin(quote(f(1:10)))[[1L]]$data, "f(1:10)")
   })
 
+  test_that("every attribute is inspected, and a full stack stops the scan", {
+    later <- structure(quote(f(x)), first = "a", second = 1:10)
+    expect_identical(.jdv_object_scan(later), "altrep")
+    first <- structure(quote(f(x)), first = 1:10, second = "a")
+    expect_identical(.jdv_object_scan(first), "altrep")
+    many <- quote(f(x))
+    attributes(many) <- stats::setNames(as.list(1:20), paste0("a", 1:20))
+    local_mocked_bindings(.jdv_object_scan_limits = c(10, 256, 8 * 1024^2))
+    expect_identical(.jdv_object_scan(many), "limit")
+  })
+
+  test_that("a compiled closure inside a call is inspected on R 4.6.0+", {
+    compiled <- compiler::cmpfun(utils::removeSource(function(x) x + 1))
+    expected <- if (getRversion() >= "4.6.0") "ok" else "limit"
+    expect_identical(.jdv_object_scan(call("f", compiled)), expected)
+    holding <- compiled
+    body(holding) <- call("g", 1:10)
+    if (getRversion() >= "4.6.0") {
+      expect_identical(.jdv_object_scan(call("f", holding)), "altrep")
+    }
+  })
+
   test_that("an ALTREP vector of another package is not read", {
     skip_if_not_installed("arrow")
     values <- as.vector(arrow::Array$create(c(1.5, 2.5)))
@@ -261,7 +283,10 @@ local({
   })
 
   test_that("code too large or deep to inspect is not deparsed", {
-    limit <- "Source omitted because the value exceeds the inspection limit."
+    limit <- paste(
+      "Source omitted because the value could not be inspected safely",
+      "within the inspection limits."
+    )
     wide <- as.call(c(list(as.name("{")), rep(list(quote(x)), 200000)))
     expect_identical(
       .jdv_object_builtin(wide)[[1L]]$data,
