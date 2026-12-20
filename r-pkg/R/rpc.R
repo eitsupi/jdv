@@ -14,6 +14,7 @@
   state$embedded <- FALSE
   state$rpc_depth <- 0L
   state$refreshing <- FALSE
+  state$printing <- FALSE
   state$transport <- NULL
   state$transport_limits <- NULL
   state$transport_epoch <- 0L
@@ -1026,7 +1027,9 @@ jdv_register <- function(
 # Register without sending. `emit = FALSE` leaves the view/open message out of
 # the queue; the caller owns it (see object/open, where it follows the
 # response). `reason` is the view/open reason token. Returns the id,
-# generation, open JSON, and descriptor if any.
+# generation, open JSON, and descriptor if any. `source` is jdv_source(x)
+# when the caller already called it, so that it is called once per open and
+# the view registered is the one the caller selected.
 .jdv_register_internal <- function(
   x,
   title,
@@ -1035,7 +1038,8 @@ jdv_register <- function(
   emit = TRUE,
   reason = "register",
   tracking = NULL,
-  title_slot = TRUE
+  title_slot = TRUE,
+  source = NULL
 ) {
   .jdv_assert_active()
   .jdv_assert_not_refreshing()
@@ -1051,7 +1055,9 @@ jdv_register <- function(
   started <- .jdv_session_ensure()
   completed <- FALSE
   on.exit(if (started && !completed) .jdv_session_discard_empty(), add = TRUE)
-  source <- jdv_source(x)
+  if (is.null(source)) {
+    source <- jdv_source(x)
+  }
   x <- source$data
   object <- .jdv_object_selected(source)
   if (object && !is.null(tracking)) {

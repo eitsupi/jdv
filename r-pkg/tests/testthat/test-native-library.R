@@ -43,6 +43,10 @@ test_that("the native library registers only its private routines", {
         )
       ),
       "C_jdv_object_scan",
+      paste0(
+        "C_jdv_capture_",
+        c("available", "new", "arm", "check", "alive", "take", "release")
+      ),
       "C_jdv_weakref_make",
       "C_jdv_weakref_key",
       "C_jdv_binding_read",

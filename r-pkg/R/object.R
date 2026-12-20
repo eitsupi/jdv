@@ -398,18 +398,390 @@
 .jdv_object_generate <- function(x) {
   tryCatch(
     .jdv_object_builtin(x),
+    error = function(error) .jdv_object_generate_type(x)
+  )
+}
+
+# The description of the type of `x` as the only representation, or the type
+# alone when that cannot be generated.
+.jdv_object_generate_type <- function(x) {
+  tryCatch(
+    list(.jdv_object_representation("jdv.text", .jdv_object_type_text(x))),
     error = function(error) {
-      tryCatch(
-        list(.jdv_object_representation("jdv.text", .jdv_object_type_text(x))),
-        error = function(error) {
-          list(.jdv_object_representation(
-            "jdv.text",
-            paste0("type: ", typeof(x))
-          ))
+      list(.jdv_object_representation("jdv.text", paste0("type: ", typeof(x))))
+    }
+  )
+}
+
+# Printed output -------------------------------------------------------------
+#
+# `display = "print"` shows what print(), or methods::show() for an S4 object,
+# writes to the output diversion. The output goes to a connection (see
+# capture.c) that keeps only its first bytes, so a long output does not use
+# memory in proportion to its length. The printing method itself is not
+# limited: it runs to the end, and what it allocates, reads, or writes
+# elsewhere is not bounded. The message stream, warnings, and options such as
+# `width` and `max.print` are left as they are.
+
+# Whether printed output can be captured now: the connection API this build
+# was compiled against is the one it supports, and output is written in UTF-8.
+# The locale is checked at each use because it can change during a session.
+.jdv_object_print_supported <- function() {
+  isTRUE(.Call(C_jdv_capture_available)) && isTRUE(l10n_info()[["UTF-8"]])
+}
+
+# Remove the output diversions above `depth`, ours and any a method added,
+# but never one that was there before. Stops if a removal makes no progress.
+.jdv_capture_unwind <- function(depth) {
+  repeat {
+    current <- sink.number()
+    if (current <= depth) {
+      break
+    }
+    sink()
+    if (sink.number() >= current) {
+      break
+    }
+  }
+}
+
+# The output diversion depth and the connection number messages go to.
+.jdv_capture_depths <- function() {
+  c(output = sink.number(), messages = sink.number(type = "message"))
+}
+
+# Send messages back to `original`, the connection they went to before
+# printing (NULL for standard error), if it is still the connection with that
+# number; a method may have closed it and opened another one that took its
+# number. Otherwise messages go to standard error.
+.jdv_capture_restore_messages <- function(number, original) {
+  current <- if (!is.null(original)) {
+    tryCatch(getConnection(number), error = function(error) NULL)
+  }
+  if (
+    !is.null(current) &&
+      identical(attr(current, "conn_id"), attr(original, "conn_id"))
+  ) {
+    sink(current, type = "message")
+  } else {
+    sink(type = "message")
+  }
+}
+
+# Open the capture connection and divert output to it.
+.jdv_capture_divert <- function(connection) {
+  open(connection, "w")
+  sink(connection)
+}
+
+# Flush the active output diversion, which writes nothing.
+.jdv_capture_probe <- function() {
+  flush(stdout())
+}
+
+# Whether the capture connection still exists. After it is destroyed, its
+# number may belong to another connection, which must not be touched.
+.jdv_capture_alive <- function(capture) {
+  isTRUE(.Call(C_jdv_capture_alive, capture[[2L]]))
+}
+
+# Evaluate `expr` once with its output diverted to a new capture holding at
+# most `capacity` bytes. Returns list(bytes, overflow, failed). The caller's
+# output diversions are restored on error and interrupt as long as the method
+# keeps those that were there when it started. A change to the output
+# destination that is detected is an error; not every change can be detected,
+# and output sent elsewhere is not recovered.
+.jdv_capture_output <- function(expr, capacity = .jdv_object_text_limit) {
+  if (isTRUE(.jdv_state$printing)) {
+    query_error(
+      "producer_error",
+      "A value cannot be printed while another is being printed."
+    )
+  }
+  .jdv_state$printing <- TRUE
+  # Registered first so that it runs last, whatever fails before or after.
+  on.exit(.jdv_state$printing <- FALSE, add = TRUE)
+  capture <- NULL
+  installed <- FALSE
+  depths <- NULL
+  original_messages <- NULL
+  on.exit(
+    suspendInterrupts({
+      # Each step is attempted even if an earlier one fails, and none of them
+      # replaces the condition that is unwinding.
+      if (installed) {
+        try(.jdv_capture_unwind(depths[["output"]]), silent = TRUE)
+      }
+      if (!is.null(capture)) {
+        if (.jdv_capture_alive(capture)) {
+          # A method that sent messages to the capture leaves it in use, and
+          # R does not close a connection in use.
+          try(
+            {
+              messages <- sink.number(type = "message")
+              if (
+                messages != depths[["messages"]] &&
+                  messages == as.integer(capture[[1L]])
+              ) {
+                .jdv_capture_restore_messages(
+                  depths[["messages"]],
+                  original_messages
+                )
+              }
+            },
+            silent = TRUE
+          )
+          if (.jdv_capture_alive(capture)) {
+            try(close(capture[[1L]]), silent = TRUE)
+          }
         }
+        .Call(C_jdv_capture_release, capture[[2L]])
+      }
+    }),
+    add = TRUE,
+    after = FALSE
+  )
+  depths <- .jdv_capture_depths()
+  if (depths[["messages"]] != 2L) {
+    original_messages <- getConnection(depths[["messages"]])
+  }
+  suspendInterrupts({
+    capture <- .Call(C_jdv_capture_new, capacity)
+    # Marked before diverting: the cleanup removes only diversions above the
+    # starting depth, so it is safe even if diverting failed part way.
+    installed <- TRUE
+    .jdv_capture_divert(capture[[1L]])
+  })
+  force(expr)
+  intact <- suspendInterrupts({
+    # stdout() is the number of the active diversion; a number alone does not
+    # identify a connection, so the flush below confirms it.
+    intact <- identical(.jdv_capture_depths(), depths + c(1L, 0L)) &&
+      .jdv_capture_alive(capture) &&
+      as.integer(stdout()) == as.integer(capture[[1L]])
+    if (intact) {
+      # flush(stdout()) writes nothing and reaches only the active diversion.
+      .Call(C_jdv_capture_arm, capture[[2L]])
+      .jdv_capture_probe()
+      intact <- isTRUE(.Call(C_jdv_capture_check, capture[[2L]]))
+    }
+    if (intact) {
+      sink()
+      installed <- FALSE
+      intact <- identical(.jdv_capture_depths(), depths)
+    }
+    intact
+  })
+  if (!intact) {
+    query_error(
+      "producer_error",
+      "The output destination changed while the value was printed."
+    )
+  }
+  .Call(C_jdv_capture_take, capture[[2L]])
+}
+
+# The UTF-8 bytes `raw` without a character cut off at its end.
+.jdv_object_complete_utf8 <- function(raw) {
+  n <- length(raw)
+  start <- n
+  # Step back over at most three continuation bytes to the lead byte.
+  while (
+    start > 0L &&
+      start > n - 3L &&
+      bitwAnd(as.integer(raw[[start]]), 0xC0L) == 0x80L
+  ) {
+    start <- start - 1L
+  }
+  if (start < 1L) {
+    return(raw)
+  }
+  lead <- as.integer(raw[[start]])
+  size <- if (lead < 0x80L) {
+    1L
+  } else if (bitwAnd(lead, 0xE0L) == 0xC0L) {
+    2L
+  } else if (bitwAnd(lead, 0xF0L) == 0xE0L) {
+    3L
+  } else if (bitwAnd(lead, 0xF8L) == 0xF0L) {
+    4L
+  } else {
+    1L
+  }
+  if (start + size - 1L > n) raw[seq_len(start - 1L)] else raw
+}
+
+# The representations of `x` for `display = "print"`: the output of print(),
+# or of methods::show() for an S4 object, run once. `source` is the result of
+# jdv_source(x); a sequential source is not printed, so that no stream is
+# read. A failure of the method is `producer_error`, with no fallback to
+# another display.
+.jdv_object_print <- function(x, source) {
+  if (identical(source$access, "sequential")) {
+    query_error("unsupported", "A sequential source cannot be printed.")
+  }
+  if (!.jdv_object_print_supported()) {
+    query_error(
+      "unsupported",
+      "Printed output can be shown only in a UTF-8 session."
+    )
+  }
+  captured <- tryCatch(
+    # A few bytes beyond the text limit, so that output that overflows is
+    # still longer than the limit once an incomplete last character is
+    # removed, and is cut like other text: at a near line break.
+    .jdv_capture_output(
+      if (isS4(x)) methods::show(x) else print(x),
+      capacity = .jdv_object_text_limit + 4
+    ),
+    # Any failure, including a jdv error raised inside the method, fails the
+    # print; the capture's own errors already say why.
+    error = function(error) {
+      if (inherits(error, "jdv_error_producer_error")) {
+        stop(error)
+      }
+      query_error(
+        "producer_error",
+        paste0("The value could not be printed: ", conditionMessage(error))
       )
     }
   )
+  if (isTRUE(captured[[3L]])) {
+    query_error("producer_error", "The printed output could not be captured.")
+  }
+  overflow <- isTRUE(captured[[2L]])
+  bytes <- captured[[1L]]
+  if (overflow) {
+    bytes <- .jdv_object_complete_utf8(bytes)
+  }
+  text <- if (any(bytes == as.raw(0L))) NA_character_ else rawToChar(bytes)
+  if (!is.na(text) && validUTF8(text)) {
+    Encoding(text) <- "UTF-8"
+  } else {
+    text <- NA_character_
+  }
+  if (is.na(text)) {
+    # Output that is not valid UTF-8 is replaced by the type, as for the
+    # built-in representations.
+    return(.jdv_object_generate_type(x))
+  }
+  if (overflow && !nzchar(text)) {
+    .jdv_object_too_large()
+  }
+  representation <- .jdv_object_truncate(
+    .jdv_object_representation("jdv.text", text, truncated = overflow),
+    .jdv_object_text_limit
+  )
+  list(representation)
+}
+
+# Representations -------------------------------------------------------------
+
+# Check `representations` against the rules for object view descriptors
+# before a view is registered, whichever way they were generated.
+.jdv_object_validate <- function(representations) {
+  invalid <- function(why) {
+    query_error(
+      "producer_error",
+      paste0("The object view has an invalid representation: ", why, ".")
+    )
+  }
+  ascii <- function(x, min, max, pattern) {
+    is.character(x) &&
+      length(x) == 1L &&
+      !is.na(x) &&
+      Encoding(x) != "bytes" &&
+      validUTF8(x) &&
+      nchar(x, type = "bytes") >= min &&
+      nchar(x, type = "bytes") <= max &&
+      grepl(pattern, x, perl = TRUE)
+  }
+  if (!is.list(representations) || !length(representations)) {
+    invalid("there is none")
+  }
+  keys <- character()
+  plain <- FALSE
+  for (representation in representations) {
+    if (
+      !is.list(representation) ||
+        is.null(names(representation)) ||
+        anyDuplicated(names(representation)) ||
+        !all(c("type", "media_type", "data") %in% names(representation)) ||
+        !all(
+          names(representation) %in% c("type", "media_type", "data", "metadata")
+        )
+    ) {
+      invalid("its fields are not type, media_type, data, and metadata")
+    }
+    type <- representation[["type"]]
+    component <- "[a-z0-9][a-z0-9_-]*"
+    if (
+      !ascii(type, 1L, 128L, paste0("^", component, "(\\.", component, ")+\\z"))
+    ) {
+      invalid("its type is not valid")
+    }
+    if (startsWith(type, "jdv.") && !type %in% c("jdv.source", "jdv.text")) {
+      invalid("its type is reserved")
+    }
+    media_type <- representation[["media_type"]]
+    token <- "[a-z0-9][a-z0-9!#$&^_.+-]*"
+    if (!ascii(media_type, 3L, 255L, paste0("^", token, "/", token, "\\z"))) {
+      invalid("its media type is not valid")
+    }
+    if (identical(media_type, "text/plain")) {
+      data <- representation[["data"]]
+      if (
+        !is.character(data) ||
+          length(data) != 1L ||
+          is.na(data) ||
+          !identical(Encoding(data), "UTF-8") && !.jdv_object_ascii(data)
+      ) {
+        invalid("its text is not a UTF-8 string")
+      }
+      if (!validUTF8(data)) {
+        invalid("its text is not a UTF-8 string")
+      }
+      plain <- TRUE
+    }
+    metadata <- representation[["metadata"]]
+    if (!is.null(metadata)) {
+      if (
+        !is.list(metadata) ||
+          length(metadata) && anyDuplicated(names(metadata)) ||
+          length(metadata) &&
+            (is.null(names(metadata)) || anyNA(names(metadata)))
+      ) {
+        invalid("its metadata is not an object")
+      }
+      if (
+        !is.null(metadata[["language"]]) &&
+          !ascii(metadata[["language"]], 1L, 64L, "^[!-~]+\\z")
+      ) {
+        invalid("its language is not valid")
+      }
+      if (
+        !is.null(metadata[["truncated"]]) &&
+          !(is.logical(metadata[["truncated"]]) &&
+            length(metadata[["truncated"]]) == 1L &&
+            !is.na(metadata[["truncated"]]))
+      ) {
+        invalid("its truncated flag is not a Boolean")
+      }
+    }
+    key <- paste(type, media_type)
+    if (key %in% keys) {
+      invalid("two have the same type and media type")
+    }
+    keys <- c(keys, key)
+  }
+  if (!plain) {
+    invalid("none is plain text")
+  }
+  invisible(representations)
+}
+
+.jdv_object_ascii <- function(x) {
+  !any(charToRaw(x) > as.raw(0x7FL))
 }
 
 # Cut `text` to at most `bytes` UTF-8 bytes at a complete character, at the

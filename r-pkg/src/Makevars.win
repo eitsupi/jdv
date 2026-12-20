@@ -1,4 +1,4 @@
 PKG_CPPFLAGS = -Icjson -Inanoarrow/include -DNANOARROW_DLL=
 PKG_CFLAGS = $(C_VISIBILITY)
-OBJECTS = init.o arrow.o arrow-page.o int64.o json.o transport.o loop.o tree.o cjson/cJSON.o nanoarrow/src/nanoarrow.o nanoarrow/src/nanoarrow_ipc.o nanoarrow/src/flatcc.o
+OBJECTS = init.o arrow.o arrow-page.o int64.o json.o transport.o loop.o tree.o capture.o cjson/cJSON.o nanoarrow/src/nanoarrow.o nanoarrow/src/nanoarrow_ipc.o nanoarrow/src/flatcc.o
 PKG_LIBS = -lws2_32

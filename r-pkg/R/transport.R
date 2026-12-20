@@ -995,7 +995,8 @@ jdv_view <- function(
         collation,
         tracking = if (!is.null(prepared)) {
           .jdv_tracking_json(prepared$name, "active")
-        }
+        },
+        source = source
       )
     },
     error = function(error) {

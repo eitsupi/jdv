@@ -1807,7 +1807,27 @@
 #' extension, and `"object"` and `"print"` return `unsupported`.
 #'
 #' For a supported explicit `"print"` request, the producer returns the
-#' captured output as `jdv.text`. The built-in representations are:
+#' captured output as `jdv.text`. The producer supports `"print"` only where it
+#' can bound what it keeps of the output, and only while the session's locale
+#' writes UTF-8; elsewhere the request returns `unsupported` without calling
+#' the method. It captures the ordinary R output sent to the output diversion
+#' (see [sink()]) during the call, and leaves the message stream, warnings, and
+#' options such as `width` and `max.print` as they are. The capture keeps only
+#' a bounded prefix of the output, which is then cut to the limits below and
+#' marked with `truncated: true` when anything was left out. The method runs
+#' to its end even after the capture is full, and what it allocates, reads,
+#' writes elsewhere, or changes is not limited. If the method keeps the output
+#' diversions and connections that exist when it starts, the producer restores
+#' the caller's output destination even on error or interruption. A change to
+#' the output destination that the producer detects makes the request fail
+#' with `producer_error`. Some changes cannot be detected, and the producer
+#' cannot recover output sent elsewhere or connections that the method closed.
+#' While a printing method runs, the producer rejects nested print requests
+#' and attempts to open a view. If the retained output is not valid UTF-8
+#' after removing an incomplete final character at the capture limit, the
+#' producer replaces it with a description of the value's type.
+#'
+#' The built-in representations are:
 #'
 #' | Value                                    | Representation                                                                                                   |
 #' | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |

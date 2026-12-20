@@ -788,12 +788,13 @@
   # view of the current value. A view opened below a binding does not follow
   # it.
   prepared <- NULL
+  # jdv_source() is called once, and registration uses the same result.
+  source <- jdv_source(x)
   if (
     !length(resolved$steps) &&
       .jdv_track_supported() &&
       !is.null(.jdv_resource_utf8(name))
   ) {
-    source <- jdv_source(x)
     if (
       !identical(source$access, "sequential") && !.jdv_object_selected(source)
     ) {
@@ -813,7 +814,8 @@
     title_slot = FALSE,
     tracking = if (!is.null(prepared)) {
       .jdv_tracking_json(prepared$name, "active")
-    }
+    },
+    source = source
   )
   committed <- FALSE
   on.exit(

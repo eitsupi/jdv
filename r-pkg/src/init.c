@@ -123,6 +123,13 @@ SEXP C_jdv_tree_child(SEXP x, SEXP kind, SEXP index, SEXP name);
 SEXP C_jdv_tree_same(SEXP x, SEXP y);
 SEXP C_jdv_tree_altrep(SEXP x);
 SEXP C_jdv_object_scan(SEXP x, SEXP limits);
+SEXP C_jdv_capture_available(void);
+SEXP C_jdv_capture_new(SEXP capacity);
+SEXP C_jdv_capture_arm(SEXP handle);
+SEXP C_jdv_capture_check(SEXP handle);
+SEXP C_jdv_capture_alive(SEXP handle);
+SEXP C_jdv_capture_take(SEXP handle);
+SEXP C_jdv_capture_release(SEXP handle);
 SEXP C_jdv_resources_fingerprint(SEXP env, SEXP names);
 SEXP C_jdv_resources_fingerprint_read(SEXP name, SEXP status, SEXP value);
 SEXP C_jdv_tree_scalar_text(SEXP x);
@@ -159,6 +166,13 @@ JDV_WRAP_4(jdv_entry_tree_child, C_jdv_tree_child)
 JDV_WRAP_2(jdv_entry_tree_same, C_jdv_tree_same)
 JDV_WRAP_1(jdv_entry_tree_altrep, C_jdv_tree_altrep)
 JDV_WRAP_2(jdv_entry_object_scan, C_jdv_object_scan)
+JDV_WRAP_0(jdv_entry_capture_available, C_jdv_capture_available)
+JDV_WRAP_1(jdv_entry_capture_new, C_jdv_capture_new)
+JDV_WRAP_1(jdv_entry_capture_arm, C_jdv_capture_arm)
+JDV_WRAP_1(jdv_entry_capture_check, C_jdv_capture_check)
+JDV_WRAP_1(jdv_entry_capture_alive, C_jdv_capture_alive)
+JDV_WRAP_1(jdv_entry_capture_take, C_jdv_capture_take)
+JDV_WRAP_1(jdv_entry_capture_release, C_jdv_capture_release)
 JDV_WRAP_2(jdv_entry_resources_fingerprint, C_jdv_resources_fingerprint)
 JDV_WRAP_3(jdv_entry_resources_fingerprint_read,
            C_jdv_resources_fingerprint_read)
@@ -216,6 +230,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"C_jdv_tree_same", (DL_FUNC)&jdv_entry_tree_same, 2},
     {"C_jdv_tree_altrep", (DL_FUNC)&jdv_entry_tree_altrep, 1},
     {"C_jdv_object_scan", (DL_FUNC)&jdv_entry_object_scan, 2},
+    {"C_jdv_capture_available", (DL_FUNC)&jdv_entry_capture_available, 0},
+    {"C_jdv_capture_new", (DL_FUNC)&jdv_entry_capture_new, 1},
+    {"C_jdv_capture_arm", (DL_FUNC)&jdv_entry_capture_arm, 1},
+    {"C_jdv_capture_check", (DL_FUNC)&jdv_entry_capture_check, 1},
+    {"C_jdv_capture_alive", (DL_FUNC)&jdv_entry_capture_alive, 1},
+    {"C_jdv_capture_take", (DL_FUNC)&jdv_entry_capture_take, 1},
+    {"C_jdv_capture_release", (DL_FUNC)&jdv_entry_capture_release, 1},
     {"C_jdv_resources_fingerprint", (DL_FUNC)&jdv_entry_resources_fingerprint,
      2},
     {"C_jdv_resources_fingerprint_read",

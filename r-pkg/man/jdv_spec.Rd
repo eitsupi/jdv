@@ -1756,7 +1756,27 @@ does not accept object views, \code{"auto"} opens what it opened before this
 extension, and \code{"object"} and \code{"print"} return \code{unsupported}.
 
 For a supported explicit \code{"print"} request, the producer returns the
-captured output as \code{jdv.text}. The built-in representations are:\tabular{ll}{
+captured output as \code{jdv.text}. The producer supports \code{"print"} only where it
+can bound what it keeps of the output, and only while the session's locale
+writes UTF-8; elsewhere the request returns \code{unsupported} without calling
+the method. It captures the ordinary R output sent to the output diversion
+(see \code{\link[=sink]{sink()}}) during the call, and leaves the message stream, warnings, and
+options such as \code{width} and \code{max.print} as they are. The capture keeps only
+a bounded prefix of the output, which is then cut to the limits below and
+marked with \code{truncated: true} when anything was left out. The method runs
+to its end even after the capture is full, and what it allocates, reads,
+writes elsewhere, or changes is not limited. If the method keeps the output
+diversions and connections that exist when it starts, the producer restores
+the caller's output destination even on error or interruption. A change to
+the output destination that the producer detects makes the request fail
+with \code{producer_error}. Some changes cannot be detected, and the producer
+cannot recover output sent elsewhere or connections that the method closed.
+While a printing method runs, the producer rejects nested print requests
+and attempts to open a view. If the retained output is not valid UTF-8
+after removing an incomplete final character at the capture limit, the
+producer replaces it with a description of the value's type.
+
+The built-in representations are:\tabular{ll}{
    Value \tab Representation \cr
    A closure \tab \code{jdv.source} from the source reference kept in memory with the function, or else from \code{\link[=deparse]{deparse()}}. \cr
    A builtin or special \tab \code{jdv.text} naming the primitive, such as \code{.Primitive("sum")}, so that it does not look like R source. \cr
