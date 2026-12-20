@@ -178,6 +178,13 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
     "integer (1)"
   )
   scan_cache_check()
+  # The binding is reused from the cache when the method changes it again:
+  # the scan still ends with its current entry.
+  scan_cache_run("dim.Table <- function(x) { jdvres_z <<- 1:5; c(1L, 1L) }")
+  expect_identical(
+    label_summary(.jdv_resources_scan(), "jdvres_z"),
+    "integer (5)"
+  )
 })
 
 test_that("the cache holds display metadata only and ends with the session", {
@@ -197,8 +204,13 @@ test_that("the cache holds display metadata only and ends with the session", {
   } else {
     expect_identical(entry$unavailable, "opaque_binding")
   }
-  # Nothing in the cache is as large as the value.
-  expect_lt(as.numeric(utils::object.size(cache)), 1e5)
+  # The cache keeps the entry and numbers, nothing as large as the value.
+  expect_lt(as.numeric(utils::object.size(entry)), 1e4)
+  expect_setequal(names(cache), c("names", "entries", "code", "a", "b", "c"))
+  for (field in c("names", "code", "a", "b", "c")) {
+    expect_true(is.atomic(cache[[field]]))
+    expect_length(cache[[field]], length(cache$entries))
+  }
   jdv_disconnect()
   expect_null(.jdv_state$res_cache)
 })

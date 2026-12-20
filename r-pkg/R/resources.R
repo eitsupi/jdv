@@ -5,9 +5,11 @@
 # Every node names a binding or a position, not a value: the id is resolved
 # again from the global environment for each request, so a reassigned binding
 # opens its current value and a removed one is unavailable. Bindings are read
-# only through .jdv_tree_binding_read(), which never evaluates a promise or an
-# active binding, and nothing here calls jdv_source() or another user-visible
-# S3 generic while listing.
+# through .jdv_tree_binding_read() or, for the subscription scan, the C
+# fingerprint routines, which never evaluate a promise or an active binding.
+# Listing calls no jdv_source() method and no user-visible S3 generic, except
+# the dim(), names() or length() method of a known table of another package
+# (see .jdv_source_foreign()).
 
 .jdv_resource_id_limit <- 16384L
 .jdv_resource_page_limit <- 500L
@@ -905,15 +907,33 @@
   a <- prints$a
   b <- prints$b
   c <- prints$c
-  for (i in which(!reuse)) {
+  describe <- function(i) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
-    entries[[i]] <- .jdv_resource_child(names[[i]], read)
+    entries[[i]] <<- .jdv_resource_child(names[[i]], read)
     taken <- .jdv_resources_fingerprint_read(names[[i]], read)
-    read <- NULL
-    code[[i]] <- taken$code
-    a[[i]] <- taken$a
-    b[[i]] <- taken$b
-    c[[i]] <- taken$c
+    code[[i]] <<- taken$code
+    a[[i]] <<- taken$a
+    b[[i]] <<- taken$b
+    c[[i]] <<- taken$c
+  }
+  for (i in which(!reuse)) {
+    describe(i)
+  }
+  # Describing a binding without a fingerprint may run a method of a table of
+  # another package, which may change any binding. Check every fingerprinted
+  # entry once more and describe again those that no longer match; that runs
+  # no method, so the entries then agree with the bindings as the scan ends.
+  if (any(code[!reuse] == 0L)) {
+    again <- .jdv_resources_fingerprint(names)
+    if (is.null(again)) {
+      stale <- code != 0L
+    } else {
+      stale <- code != 0L &
+        (again$code != code | again$a != a | again$b != b | again$c != c)
+    }
+    for (i in which(stale)) {
+      describe(i)
+    }
   }
   .jdv_state$res_cache <- list(
     names = names,
