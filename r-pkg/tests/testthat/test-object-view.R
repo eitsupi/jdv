@@ -661,6 +661,21 @@ local({
     expect_true(representation$metadata$truncated)
     expect_lte(nchar(representation$data, type = "bytes"), 1024^2)
     expect_true(validUTF8(representation$data))
+    # Without the kept source, as before R 4.6.0, the code is deparsed: the
+    # source references on its braced block are not inspected.
+    local({
+      local_mocked_bindings(
+        .jdv_object_stored = function(env, name) {
+          list(status = "opaque", value = NULL)
+        }
+      )
+      expect_identical(.jdv_object_scan(f), "ok")
+      deparsed <- .jdv_object_builtin(f)[[1L]]
+      expect_identical(deparsed$type, "jdv.source")
+      expect_true(.jdv_object_fit_text(list(deparsed), 1024^2)[[
+        1L
+      ]]$metadata$truncated)
+    })
 
     # Control characters take six bytes each in JSON.
     old <- options(jdv.max_message_bytes = 64 * 1024)
@@ -726,6 +741,8 @@ local({
   })
 
   test_that("a binding cannot be followed by an object view", {
+    # Before R 4.6.0 jdv_binding() returns NULL, since no binding is followed.
+    skip_if_not(.jdv_track_supported(), "Bindings are followed on R 4.6.0+")
     object_session()
     f <- function(x) {
       x
