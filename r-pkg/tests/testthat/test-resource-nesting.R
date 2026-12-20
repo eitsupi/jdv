@@ -1,10 +1,15 @@
 # Children below the bindings of the global environment. The helpers
 # res_session(), res_assign(), res_children(), res_rpc() and res_child_of()
-# come from test-resources.R.
+# come from helper-resources.R.
 
 # The page of children of `label` at the root, listed with a token unless
-# `checked` is FALSE.
+# `checked` is FALSE. Before R 4.6.0 a binding cannot be read without
+# evaluating it, so nothing below the root is listed and the test is skipped.
 nest_expand <- function(label, checked = TRUE) {
+  skip_if_not(
+    .jdv_track_supported(),
+    "Listing below the root needs R 4.6.0 or later"
+  )
   root <- if (checked) {
     res_children(want_token = TRUE, limit = 500)$result
   } else {
@@ -24,6 +29,21 @@ nest_expand <- function(label, checked = TRUE) {
 nest_labels <- function(page) {
   vapply(page$children, `[[`, "", "label")
 }
+
+test_that("before R 4.6.0 nothing below the root is listed", {
+  skip_if(.jdv_track_supported())
+  res_session()
+  res_assign(jdvnest_old = list(a = list(1)), jdvnest_old_env = new.env())
+  root <- res_children(want_token = TRUE, limit = 500)$result
+  for (label in c("jdvnest_old", "jdvnest_old_env")) {
+    node <- res_child_of(root, label)
+    expect_identical(node$unavailable, "opaque_binding")
+    expect_false(node$has_children)
+    page <- res_children(node = node$id, token = root$token)
+    expect_null(page$error)
+    expect_length(page$result$children, 0)
+  }
+})
 
 test_that("lists, pairlists and expressions list their elements", {
   res_session()
@@ -155,6 +175,7 @@ test_that("cycles stop expansion and the global environment is not relisted", {
 })
 
 test_that("expansion stops at the depth limit", {
+  skip_if_not(.jdv_track_supported())
   res_session()
   value <- 1
   for (i in seq_len(.jdv_tree_path_limit + 1L)) {
@@ -175,6 +196,7 @@ test_that("expansion stops at the depth limit", {
 })
 
 test_that("long pairlists list up to the traversal limit", {
+  skip_if_not(.jdv_track_supported())
   res_session()
   res_assign(
     jdvnest_ok = as.pairlist(as.list(seq_len(5000))),
@@ -192,6 +214,7 @@ test_that("long pairlists list up to the traversal limit", {
 })
 
 test_that("children page through next_offset below the root", {
+  skip_if_not(.jdv_track_supported())
   res_session()
   res_assign(jdvnest_many = as.list(seq_len(1200)))
   root <- res_children(limit = 500)$result
