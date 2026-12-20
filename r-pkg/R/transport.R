@@ -489,7 +489,11 @@
     wake = TRUE
   )
   if (.jdv_state$resources) {
-    params$capabilities <- list(resources = TRUE, resource_changes = TRUE)
+    params$capabilities <- list(
+      resources = TRUE,
+      resource_changes = TRUE,
+      resource_tokens = TRUE
+    )
   }
   params$limits <- limits
   list(method = "hello", params = params)

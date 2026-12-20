@@ -1,3 +1,4 @@
+import { createBrowserTransport } from "../web/client.js";
 import { assert, assertEquals } from "./assert.ts";
 import { type BrowserClient, Hub } from "../hub.ts";
 import type { ByteConnection } from "../platform.ts";
@@ -1872,5 +1873,63 @@ Deno.test("fixture producer error on subscribe reaches the client", async () => 
     assertEquals(f.producer.subscribed, false);
   } finally {
     f.close();
+  }
+});
+
+Deno.test("checked resource requests fail closed and preserve stale details", async () => {
+  const old = await setup("legacy");
+  try {
+    old.request("unsafe", "resources/open", { node: "b:x", token: "page" });
+    assertEquals(code(await old.browser.terminal("unsafe")), "unsupported");
+    assertEquals(old.connection.writes.length, 0);
+    old.request("plain", "resources/children", { want_token: false });
+    const sent = await old.connection.nextWrite(0);
+    assertEquals((sent.params as Json).want_token, false);
+    const result = page(null, 0, 1, null);
+    old.connection.inject({ id: sent.id, result, warnings: [] });
+    assertEquals((await old.browser.terminal("plain")).result, result);
+  } finally {
+    old.hub.close();
+  }
+  const f = await setup("checked", {
+    capabilities: { resources: true, resource_tokens: true },
+  });
+  try {
+    f.request("first", "resources/children", { want_token: true });
+    const first = await f.connection.nextWrite(0);
+    f.connection.inject({
+      id: first.id,
+      result: page(null, 0, 1, null),
+      warnings: [],
+    });
+    assertEquals(code(await f.browser.terminal("first")), "invalid_request");
+    const transport = createBrowserTransport({
+      readyState: 1,
+      send(data: string) {
+        f.hub.handleBrowser(f.browser, JSON.parse(data));
+      },
+    });
+    const operation = transport.request("checked", "resources/open", {
+      node: "b:x",
+      token: "expired",
+    });
+    const sent = await f.connection.nextWrite(1);
+    assertEquals((sent.params as Json).token, "expired");
+    f.connection.inject({
+      id: sent.id,
+      error: {
+        code: "unavailable",
+        message: "List again",
+        details: { reason: "stale" },
+      },
+      warnings: [],
+    });
+    const reply = await f.browser.nextMessage((m) => m.type === "response");
+    transport.handleMessage(reply);
+    const error = await operation.catch((e: Error) => e);
+    assertEquals(error.code, "unavailable");
+    assertEquals(error.details.reason, "stale");
+  } finally {
+    f.hub.close();
   }
 });

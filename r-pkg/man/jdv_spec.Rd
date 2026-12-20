@@ -471,10 +471,11 @@ session-level features. Each known member is a Boolean; any other value is
 invalid. An omitted member or object means \code{false}. Unknown members are
 ignored. The members defined in v1 are \code{resources}, which declares the
 resource tree methods, and \code{resource_changes}, which declares change
-notifications for the resource tree and requires \code{resources} (see Resource
-trees). A host that does not use a feature ignores its member; declaring a
-feature does not by itself cause any request or notification. Capabilities
-are fixed for the session when \code{hello} is sent.
+notifications, and \code{resource_tokens}, which declares checked listings. Both
+extensions require \code{resources} (see Resource trees). A host that does not use
+a feature ignores its member; declaring a feature does not by itself cause
+any request or notification. Capabilities are fixed for the session when
+\code{hello} is sent.
 
 \code{hello} is the first producer message on a new connection. A disconnect
 closes the views associated with that connection.
@@ -832,6 +833,48 @@ viewer refreshes by requesting again from offset 0, either on request or
 after a change notification (see Change notifications below).
 }
 
+\subsection{Checked resource listings}{
+
+A producer may advertise \code{hello.params.capabilities.resource_tokens: true}
+with \code{resources: true}. A host uses the following extension only after that
+declaration. Multiple clients can share one session, so client or host
+capabilities at connection time never replace per-request opt-in.
+
+Start at the root with offset zero and \code{want_token: true} in
+\code{resources/children}. Each successful checked page includes an opaque \code{token}
+(a nonempty string of at most 256 UTF-8 bytes). For continuation, send that
+token with the same parent and the returned \code{next_offset}. To expand an item
+at offset zero or use \code{resources/open}, send its id as \code{node} and the token
+of the page that returned it. A token always requests validation. A checked
+page never silently drops its token to fit a byte limit. If even one entry
+cannot fit, expect \code{limit_exceeded}. Omitting both fields keeps the original
+weak consistency, and the producer answers as it would without this
+extension. A false \code{want_token} behaves like omission.
+
+A node id identifies a resource. A token checks observations in its issuing
+session. Offsets address the live listing; the protocol does not require a
+snapshot. Malformed token types or lengths give \code{invalid_request}. An
+expired, foreign or mismatched token or an observed change gives
+\code{unavailable} with \code{error.details.reason} equal to \code{stale}. List again from
+the root. Never retry an open automatically. Keep tokens with the originating
+connection and session and discard them on disconnect.
+
+A host that knows of an operation that may have changed the resources may
+send a \code{resources/invalidate} request with empty params to expire all
+outstanding checked pages. For example, a host controlling an interactive
+language session may send it after each user evaluation, including failed
+evaluations. Serialize this request before subsequent resource reads and
+await \code{{"invalidated":true}} in the result. It expires all checked pages
+independently of subscriptions. It does not itself announce a change. A poll
+or a viewer request alone does not expire pages.
+
+The protocol defines what a token is checked against, not how a producer
+observes changes. Each producer documents which changes it detects. Without
+host invalidation, checks cover only the changes the producer observes. A
+producer may give stronger guarantees, for example by checking a catalog
+revision or an object version.
+}
+
 \subsection{\code{resources/open}}{
 
 \if{html}{\out{<div class="sourceCode json">}}\preformatted{\{
@@ -947,6 +990,30 @@ is opened as a view and explored with \code{object/children}. Every child has
 form, independent of the locale; for example, \code{"Z"} comes before \code{"a"}.
 Because the global environment changes between requests, the weak consistency
 of the common protocol applies to paging.
+
+The R producer declares \code{resource_tokens} when resources are enabled. It
+retains at most 64 checked pages and 16 MiB of encoded page charges, evicting
+oldest pages first. Only returned entries are recorded, never the underlying
+values, and no snapshot of the listing is held. Continuation preserves
+earlier pages subject to these limits. Legacy requests allocate no page
+records. Subscription changes detected by polling, a mismatch in the selected
+binding's display metadata or a changed count observed on continuation expire
+all pages. Validation adds no full scan. On continuation it checks the total
+count and the last id of the preceding page at its original position. Changes
+that preserve both can go undetected, including replacement of one id-less
+boundary item with another. Without explicit invalidation, unobserved
+insertions, deletions, replacement under the same name with identical
+metadata, and in-place changes can escape detection. A request that omits
+both \code{want_token} and \code{token} receives a response byte for byte identical to
+one from a producer without checked listings, for the same request and data.
+
+Root ids retain their binding encoding. The reserved descendant form starts
+with \verb{p:}, a byte-length-prefixed root id, then typed steps (\code{i} for a
+one-based position, \code{b} for a binding, \code{s} for a slot). Each payload uses a
+decimal byte length followed by a colon and its bytes. Names use the root
+name encoding. Positions keep their identity across renames. Full names along
+the selected path are observations for validation. The depth limit is 32
+steps and the overall id limit applies.
 
 An id names a binding, not its value. It is \verb{b:} followed by the UTF-8 name,
 or \verb{h:} followed by the lowercase hex of the bytes of a name that is not
@@ -1410,11 +1477,11 @@ object-member limits.
 The R producer generates session ids as
 \verb{r-<pid>-<load time>-<load nonce>-<connection counter>}, where the load time
 and nonce are chosen each time the package namespace is loaded, so that ids
-are not reused after the package is loaded again in the same process. It
-does not use or change R's random state. It identifies itself as jdv running
-on R and sets \code{wake: true}. Its grid descriptors send all eight known
-capability flags. The R API emits \code{hello} on explicit connect or with the
-first registered view on an implicit connection; a disconnect releases the
+are not reused after the package is loaded again in the same process. It does
+not use or change R's random state. It identifies itself as jdv running on R
+and sets \code{wake: true}. Its grid descriptors send all eight known capability
+flags. The R API emits \code{hello} on explicit connect or with the first
+registered view on an implicit connection; a disconnect releases the
 process-wide view registry.
 
 In the R local transport, \code{wake} checks whether queued requests can run, but

@@ -372,7 +372,7 @@ test_that("a session without views serves the resource tree", {
   hello <- .jdv_json_parse(jdv_notifications()[[1L]])$params
   expect_identical(
     unclass(hello$capabilities),
-    list(resources = TRUE, resource_changes = TRUE)
+    list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
   )
   jdv_close(first$id)
   jdv_notifications()
@@ -889,7 +889,7 @@ test_that("jdv.resources = FALSE disables the resource tree for the session", {
   hello <- .jdv_json_parse(jdv_notifications()[[1L]])$params
   expect_identical(
     unclass(hello$capabilities),
-    list(resources = TRUE, resource_changes = TRUE)
+    list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
   )
   expect_null(res_children(limit = 1)$error)
 })
@@ -1023,7 +1023,7 @@ test_that("a viewer connection serves resources before any view", {
     expect_identical(messages[[1L]]$method, "hello")
     expect_identical(
       messages[[1L]]$params$capabilities,
-      list(resources = TRUE, resource_changes = TRUE)
+      list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
     )
     ids <- vapply(messages, function(m) m$id %||% "", "")
     responses <- messages[ids %in% c("list", "open", "again")]
@@ -1055,4 +1055,361 @@ test_that("a viewer connection serves resources before any view", {
       NA
     )))
   }
+})
+
+test_that(
+  "checked pages retain only returned items and leave legacy bytes alone",
+  {
+    res_session()
+    res_assign(jdvres_tok1 = 1L, jdvres_tok2 = 2L)
+    request <- '{"id":"a","method":"resources/children","params":{"limit":1}}'
+    legacy <- jdv_rpc(request)
+    explicit <- sub(
+      '"limit":1',
+      '"limit":1,"want_token":false',
+      request,
+      fixed = TRUE
+    )
+    expect_identical(jdv_rpc(explicit), legacy)
+    expect_length(.jdv_state$res_pages, 0)
+    first <- res_children(limit = 1, want_token = TRUE)$result
+    expect_type(first$token, "character")
+    expect_identical(jdv_rpc(request), legacy)
+    second <- res_children(
+      limit = 1,
+      offset = first$next_offset,
+      token = first$token
+    )$result
+    expect_type(second$token, "character")
+    expect_length(.jdv_state$res_pages, 2)
+    for (i in 1:3) {
+      jdv_rpc(NULL)
+    }
+    node <- first$children[[1]]$id
+    expect_null(res_children(node = node, token = first$token)$error)
+    expect_identical(
+      res_children(
+        node = second$children[[1]]$id,
+        token = first$token
+      )$error$details$reason,
+      "stale"
+    )
+    expect_identical(
+      res_children(
+        node = node,
+        offset = 1,
+        token = first$token
+      )$error$details$reason,
+      "stale"
+    )
+    for (value in list(1, TRUE, NULL, list("a"))) {
+      expect_identical(
+        res_children(token = value)$error$code,
+        "invalid_request"
+      )
+    }
+    expect_identical(res_children(want_token = 1)$error$code, "invalid_request")
+    for (i in seq_len(65)) {
+      res_children(limit = 1, want_token = TRUE)
+    }
+    expect_length(.jdv_state$res_pages, 64)
+    expect_identical(
+      res_children(node = node, token = first$token)$error$details$reason,
+      "stale"
+    )
+    res_session()
+    expect_identical(
+      res_children(node = node, token = second$token)$error$details$reason,
+      "stale"
+    )
+  }
+)
+
+test_that(
+  "explicit evaluation boundaries reject stale opens even after errors",
+  {
+    skip_if_not(.jdv_track_supported())
+    res_session()
+    res_assign(jdvres_token = 1L)
+    checked <- function() {
+      res_children(want_token = TRUE, limit = 500)$result$token
+    }
+    open <- function(token) {
+      res_rpc("resources/open", list(node = "b:jdvres_token", token = token))
+    }
+    evaluate <- function(fail) {
+      on.exit(res_rpc("resources/invalidate"))
+      assign("jdvres_token", 2L, globalenv())
+      if (fail) stop("evaluation failed")
+    }
+    for (fail in c(FALSE, TRUE)) {
+      token <- checked()
+      if (fail) {
+        expect_error(evaluate(TRUE), "evaluation failed")
+      } else {
+        evaluate(FALSE)
+      }
+      error <- open(token)$error
+      expect_identical(error$code, "unavailable")
+      expect_identical(error$details$reason, "stale")
+      expect_length(ls(.jdv_state$entries), 0)
+      expect_length(jdv_notifications(), 0)
+    }
+    token <- checked()
+    assign("jdvres_token", 3L, globalenv())
+    expect_null(open(token)$error)
+    token <- checked()
+    assign("jdvres_token", list(1, 2), globalenv())
+    expect_identical(open(token)$error$details$reason, "stale")
+    expect_length(.jdv_state$res_pages, 0)
+  }
+)
+
+test_that(
+  "observed changes invalidate pages independently of notification delivery",
+  {
+    res_session()
+    res_assign(jdvres_tok = 1L)
+    res_rpc("resources/subscribe", list(enabled = TRUE))
+    for (action in list(
+      function() rm(jdvres_tok, envir = globalenv()),
+      function() assign("jdvres_tok", 1L, globalenv())
+    )) {
+      page <- res_children(want_token = TRUE, limit = 1)$result
+      action()
+      jdv_rpc(NULL)
+      expect_identical(
+        res_children(offset = 1, token = page$token)$error$details$reason,
+        "stale"
+      )
+    }
+  }
+)
+
+test_that("a checked page cannot silently drop its token to fit", {
+  res_session()
+  name <- paste0("!", strrep("n", 700))
+  assign(name, 1, globalenv())
+  res_cleanup(name)
+  skip_if_not(identical(.jdv_resource_names()[1], name))
+  req <- '{"id":"a","method":"resources/children","params":{"limit":1}}'
+  expected <- jdv_rpc(req)
+  old <- options(jdv.max_message_bytes = nchar(expected, "bytes"))
+  on.exit(options(old), add = TRUE)
+  expect_identical(jdv_rpc(req), expected)
+  expect_identical(
+    res_rpc(
+      "resources/children",
+      list(limit = 1, want_token = TRUE),
+      id = "a"
+    )$error$code,
+    "limit_exceeded"
+  )
+  expect_length(.jdv_state$res_pages, 0)
+})
+
+test_that("resource paths distinguish typed steps and positions", {
+  child <- function(type, name) {
+    .jdv_resource_child_id("b:x", list(type = type, name = name), 1)
+  }
+  expect_false(identical(child("binding", "a:b"), child("slot", "a:b")))
+  position <- function(i) {
+    .jdv_resource_child_id("b:x", list(type = "index", index = i), 1)
+  }
+  expect_false(identical(position(1), position(2)))
+  expect_null(.jdv_resource_child_id(
+    strrep("x", 16384),
+    list(type = "index", index = 1),
+    1
+  ))
+  expect_error(child("attr", "a"), class = "jdv_query_error")
+})
+
+test_that("typed paths retain full names and reject malformed lengths", {
+  node <- "b:r:oot"
+  steps <- list(
+    list(type = "index", index = 1),
+    list(type = "binding", name = "a:b\u03bb"),
+    list(type = "slot", name = strrep("s", 1200))
+  )
+  for (i in seq_along(steps)) {
+    node <- .jdv_resource_child_id(node, steps[[i]], i)
+  }
+  expect_identical(
+    .jdv_resource_path(node),
+    list(root = "r:oot", steps = steps)
+  )
+  for (bad in c(
+    "p:",
+    "p:3:b:x",
+    "p:3:b:xi1:0",
+    "p:3:b:xz1:1",
+    "p:3:b:xi5:2",
+    "p:3:b:xi01:1",
+    paste0("p:3:b:x", strrep("i1:1", 33))
+  )) {
+    expect_error(.jdv_resource_path(bad), class = "jdv_query_error")
+  }
+  raw_name <- rawToChar(as.raw(255))
+  Encoding(raw_name) <- "bytes"
+  encoded <- .jdv_resource_child_id(
+    "b:x",
+    list(type = "binding", name = raw_name),
+    1
+  )
+  expect_identical(
+    charToRaw(.jdv_resource_path(encoded)$steps[[1]]$name),
+    charToRaw(raw_name)
+  )
+})
+
+test_that(
+  "only encoded children are eligible and continuation detects count changes",
+  {
+    res_session()
+    values <- stats::setNames(
+      as.list(1:12),
+      paste0("jdvres_", seq_len(12), strrep("z", 200))
+    )
+    do.call(res_assign, values)
+    old <- options(jdv.max_message_bytes = 2048)
+    on.exit(options(old), add = TRUE)
+    page <- res_children(limit = 500, want_token = TRUE)$result
+    expect_gt(page$next_offset, 0)
+    expect_lt(page$next_offset, 12)
+    omitted <- .jdv_resource_id(.jdv_resource_names()[page$next_offset + 1])
+    expect_identical(
+      res_children(node = omitted, token = page$token)$error$details$reason,
+      "stale"
+    )
+    res_assign(jdvres_extra = 1L)
+    expect_identical(
+      res_children(
+        offset = page$next_offset,
+        token = page$token
+      )$error$details$reason,
+      "stale"
+    )
+    expect_length(.jdv_state$res_pages, 0)
+  }
+)
+
+test_that(
+  "legacy children retain the exact v1 wire shape and do not scan for validation",
+  {
+    res_session()
+    local_mocked_bindings(
+      .jdv_resource_names = function() character(),
+      .jdv_resources_scan = function() stop("unexpected validation scan")
+    )
+    request <- '{"id":"a","method":"resources/children","params":{}}'
+    expected <- '{"id":"a","result":{"node":null,"offset":0,"children":[],"total_children":0,"next_offset":null},"warnings":[]}'
+    expect_identical(jdv_rpc(request), expected)
+    res_children(want_token = TRUE)
+    expect_identical(jdv_rpc(request), expected)
+    expect_length(.jdv_state$res_pages, 1L)
+  }
+)
+
+test_that(
+  "validation checks the selected item without scanning the workspace",
+  {
+    res_session()
+    res_assign(jdvres_picked = 1L)
+    local_mocked_bindings(.jdv_resource_names = function() "jdvres_picked")
+    page <- res_children(want_token = TRUE)$result
+    local_mocked_bindings(
+      .jdv_resource_names = function() stop("full scan"),
+      .jdv_resources_scan = function() stop("subscription scan")
+    )
+    expect_null(res_children(
+      node = "b:jdvres_picked",
+      token = page$token
+    )$error)
+    expect_identical(
+      res_children(
+        node = "p:3:b:xi1:1",
+        token = page$token
+      )$error$details$reason,
+      "stale"
+    )
+    expect_identical(
+      res_children(node = "p:3:b:xi1:0", token = page$token)$error$code,
+      "invalid_request"
+    )
+    rm(jdvres_picked, envir = globalenv())
+    expect_identical(
+      res_children(
+        node = "b:jdvres_picked",
+        token = page$token
+      )$error$details$reason,
+      "stale"
+    )
+    assign("jdvres_picked", 1L, globalenv())
+    expect_identical(
+      res_children(
+        node = "b:jdvres_picked",
+        token = page$token
+      )$error$details$reason,
+      "stale"
+    )
+  }
+)
+
+test_that("page charges evict older tokens before the entry limit", {
+  res_session()
+  first <- res_children(want_token = TRUE)$result
+  second <- res_children(want_token = TRUE)$result
+  .jdv_resources_invalidate()
+  .jdv_resource_remember(first, 9 * 1024^2)
+  .jdv_resource_remember(second, 9 * 1024^2)
+  expect_identical(names(.jdv_state$res_pages), second$token)
+  expect_equal(.jdv_state$res_bytes, 9 * 1024^2)
+})
+
+test_that(
+  "position checks include full ancestor names and preserve unnamed positions",
+  {
+    skip_if_not(.jdv_track_supported())
+    res_session()
+    long <- strrep("a", 1100)
+    value <- list(list(1), list(2))
+    names(value) <- c(long, long)
+    res_assign(jdvres_path = value)
+    parent <- .jdv_resource_child_id(
+      "b:jdvres_path",
+      list(type = "index", index = 2),
+      1
+    )
+    node <- .jdv_resource_child_id(parent, list(type = "index", index = 1), 2)
+    item <- list(id = node)
+    attr(item, "jdv_path_names") <- list(long, NULL)
+    .jdv_resource_remember(
+      list(token = "test", node = parent, children = list(item)),
+      2000
+    )
+    record <- .jdv_state$res_pages[["test"]]
+    expect_invisible(.jdv_resource_validate_item(record, node))
+    names(value)[2] <- paste0(long, "b")
+    assign("jdvres_path", value, globalenv())
+    expect_error(
+      .jdv_resource_validate_item(record, node),
+      class = "jdv_query_error"
+    )
+    expect_length(.jdv_state$res_pages, 0)
+  }
+)
+
+test_that("checked continuation detects a shifted boundary at equal count", {
+  res_session()
+  res_assign(jdvres_bound_b = 1L, jdvres_bound_c = 2L)
+  n <- match("jdvres_bound_b", .jdv_resource_names())
+  first <- res_children(limit = n, want_token = TRUE)$result
+  expect_identical(first$children[[n]]$id, .jdv_resource_id("jdvres_bound_b"))
+  rm(list = "jdvres_bound_c", envir = globalenv())
+  res_assign(jdvres_bound_a = 3L)
+  expect_equal(length(.jdv_resource_names()), first$total_children)
+  more <- res_children(offset = first$next_offset, token = first$token)
+  expect_identical(more$error$code, "unavailable")
+  expect_identical(more$error$details$reason, "stale")
 })

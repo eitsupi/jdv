@@ -284,7 +284,7 @@ local({
     )
     expect_identical(
       received$hello$params$capabilities,
-      list(resources = TRUE, resource_changes = TRUE)
+      list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
     )
     expect_identical(received$hello$params$producer$name, "jdv")
     expect_identical(
