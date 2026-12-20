@@ -976,7 +976,8 @@
   parent = NULL,
   reason = "register",
   tracking = NULL,
-  title_slot = TRUE
+  title_slot = TRUE,
+  representations = NULL
 ) {
   .jdv_assert_active()
   if (!is.null(title)) {
@@ -1020,16 +1021,30 @@
       )
     }
   }
-  descriptor <- .jdv_tree_descriptor(
-    id,
-    generation,
-    title,
-    parent,
-    x,
-    reason,
-    tracking
-  )
-  open <- .jdv_json_encode(descriptor, .jdv_max_message_bytes())
+  if (is.null(representations)) {
+    descriptor <- .jdv_tree_descriptor(
+      id,
+      generation,
+      title,
+      parent,
+      x,
+      reason,
+      tracking
+    )
+    open <- .jdv_json_encode(descriptor, .jdv_max_message_bytes())
+  } else {
+    encoded <- .jdv_object_encode(
+      id,
+      generation,
+      title,
+      parent,
+      x,
+      reason,
+      representations
+    )
+    descriptor <- encoded$descriptor
+    open <- encoded$open
+  }
   .jdv_assert_active()
 
   if (
@@ -1077,6 +1092,13 @@
   }
 
   entry <- .jdv_tree_new_entry(x, id, generation, title, parent)
+  if (!is.null(representations)) {
+    # An object view keeps only its descriptor, not the value.
+    entry$mode <- "object"
+    entry$source <- NULL
+    entry$tree_value <- NULL
+    entry$captured <- NULL
+  }
   if (is.null(previous)) {
     .jdv_state$next_id <- .jdv_state$next_id + 1
   }
@@ -1132,7 +1154,10 @@
       source$data,
       title = title,
       parent = parent,
-      reason = "child"
+      reason = "child",
+      representations = if (.jdv_object_selected(source)) {
+        .jdv_object_generate(source$data)
+      }
     ))
   }
 

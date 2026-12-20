@@ -1053,7 +1053,25 @@ jdv_register <- function(
   on.exit(if (started && !completed) .jdv_session_discard_empty(), add = TRUE)
   source <- jdv_source(x)
   x <- source$data
-  registered <- if (identical(source$kind, "tree")) {
+  object <- .jdv_object_selected(source)
+  if (object && !is.null(tracking)) {
+    jdv_abort(
+      "invalid_argument",
+      paste0(
+        "An object view cannot follow a variable; ",
+        "register the value without a binding."
+      )
+    )
+  }
+  registered <- if (object) {
+    .jdv_tree_register(
+      x,
+      title = title,
+      reason = reason,
+      title_slot = title_slot,
+      representations = .jdv_object_generate(x)
+    )
+  } else if (identical(source$kind, "tree")) {
     .jdv_tree_register(
       x,
       title = title,
@@ -1425,6 +1443,9 @@ jdv_register <- function(
 # Resolve a tree path or a grid cell path for object/children and object/open.
 # The caller owns entry lifetime and chooses how an opened child is installed.
 .jdv_resolve_object_path <- function(entry, raw_path) {
+  if (identical(entry$mode, "object")) {
+    query_error("unsupported", "Object views do not support object paths.")
+  }
   if (identical(entry$mode, "tree")) {
     path <- .jdv_tree_path(raw_path)
     ancestry <- .jdv_tree_ancestry(entry)
@@ -1751,6 +1772,7 @@ jdv_register <- function(
     }
     entry <- .jdv_rpc_entry(params$view, params$generation)
     on.exit(.jdv_release_entry(entry), add = TRUE)
+    .jdv_object_unsupported(entry, "refreshed")
     return(.jdv_refresh_view(entry))
   }
   if (method == "view/track") {
@@ -1767,6 +1789,7 @@ jdv_register <- function(
     }
     entry <- .jdv_rpc_entry(params$view, params$generation)
     on.exit(.jdv_release_entry(entry), add = TRUE)
+    .jdv_object_unsupported(entry, "tracked")
     return(.jdv_track_set(entry, enabled))
   }
   if (method %in% c("grid/rows", "view/schema", "view/close")) {
@@ -1800,6 +1823,7 @@ jdv_register <- function(
       ))
     }
     if (method == "view/schema") {
+      .jdv_object_unsupported(entry, "described by a schema")
       .jdv_check_fingerprint(entry)
       result <- list(
         view = entry$id,

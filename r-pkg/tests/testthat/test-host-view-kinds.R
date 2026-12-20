@@ -155,7 +155,7 @@ local({
       host = list(view_kinds = c("grid", "tree", "object"))
     )
     expect_identical(state$owner, "embedded")
-    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree", "object"))
     session <- state$session
 
     # The same declaration changes nothing; another one is an error.

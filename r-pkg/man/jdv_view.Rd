@@ -107,6 +107,10 @@ sent; the same object is not retried until the variable changes or the view
 is refreshed manually. The viewer host can stop and resume following a view
 with the \code{view/track} request (see \link{jdv_spec}).
 
+A value that opens as an object view (see \link{jdv_spec}), such as a function, is
+not followed: without \code{track} it opens as a snapshot, and with \code{track = TRUE}
+it is an error.
+
 Tracking needs R 4.6.0 or later. Where it is not possible, including when the
 variable cannot be read safely, the view is still shown and a warning says it
 is not followed. A manual \code{view/refresh} request rebuilds from the current

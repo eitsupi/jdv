@@ -2109,7 +2109,7 @@ local({
     expect_true(host$wait_ready())
     kinds <- list(view_kinds = c("grid", "tree", "object"))
     jdv_connect(host$socket, host = kinds)
-    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree", "object"))
     expect_identical(lifecycle_messages(host, 1L), "hello")
     # The declaration cannot change while the session lasts.
     expect_identical(
@@ -2120,7 +2120,7 @@ local({
       jdv_connect(host$socket, host = list(view_kinds = c("grid", "tree"))),
       class = "jdv_error_in_use"
     )
-    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree", "object"))
     jdv_disconnect()
     expect_null(.jdv_session_view_kinds())
   })
@@ -2158,7 +2158,7 @@ local({
     expect_true(host$wait_ready())
     use_discovery(host$socket, c("grid", "tree", "object"))
     id <- jdv_view(mtcars, title = "host-discovery")
-    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree", "object"))
     expect_identical(
       .jdv_state$session_declared_view_kinds,
       c("grid", "tree", "object")
@@ -2174,7 +2174,7 @@ local({
     # Promotion without a declaration keeps the session and its declaration.
     expect_true(jdv_connect()$persistent)
     expect_identical(jdv_connection()$session, session)
-    expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(.jdv_session_view_kinds(), c("grid", "tree", "object"))
     jdv_disconnect()
     expect_null(.jdv_session_view_kinds())
     expect_null(.jdv_state$session_declared_view_kinds)
@@ -2192,6 +2192,63 @@ local({
     jdv_close(id)
     expect_true(poll_until(function() !jdv_connection()$connected))
     expect_null(.jdv_session_view_kinds())
+  })
+
+  test_that("jdv_view opens an object view without following the variable", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    jdv_connect(
+      host$socket,
+      host = list(view_kinds = c("grid", "tree", "object"))
+    )
+    expect_identical(lifecycle_messages(host, 1L), "hello")
+    f <- function(x) {
+      x
+    }
+    # Following is the default, so it is dropped without a warning.
+    expect_no_warning(id <- jdv_view(f))
+    entry <- get(id, envir = .jdv_state$entries)
+    expect_identical(entry$mode, "object")
+    expect_null(entry$tracking)
+    expect_no_warning(jdv_view(f, track = FALSE))
+    # Asking to follow it is an error that opens nothing.
+    before <- ls(.jdv_state$entries, all.names = TRUE)
+    expect_error(
+      jdv_view(f, track = TRUE),
+      "track = TRUE",
+      class = "jdv_error_invalid_argument"
+    )
+    expect_identical(ls(.jdv_state$entries, all.names = TRUE), before)
+    expect_identical(
+      lifecycle_messages(host, 3L),
+      c("hello", "view/open", "view/open")
+    )
+    expect_true(jdv_connection()$connected)
+  })
+
+  test_that("an object view does not use up the tracking warning", {
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE)
+    expect_true(host$wait_ready())
+    jdv_connect(
+      host$socket,
+      host = list(view_kinds = c("grid", "tree", "object"))
+    )
+    old <- .jdv_state$track_version_warned
+    on.exit(.jdv_state$track_version_warned <- old, add = TRUE)
+    .jdv_state$track_version_warned <- FALSE
+    local_mocked_bindings(
+      .jdv_binding_lookup = function(name, env) .jdv_track_version_reason
+    )
+    f <- function(x) {
+      x
+    }
+    expect_no_warning(jdv_view(f))
+    expect_false(.jdv_state$track_version_warned)
+    df <- data.frame(a = 1)
+    expect_warning(jdv_view(df), "not tracked")
+    expect_true(.jdv_state$track_version_warned)
   })
 
   test_that("an explicit address without a declaration accepts no new kind", {

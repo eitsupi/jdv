@@ -521,6 +521,11 @@
       resource_tokens = TRUE
     )
   }
+  # Hosts that declared no object views keep receiving the hello they knew.
+  if ("object" %in% .jdv_state$session_view_kinds) {
+    params$view_kinds <- jdv_json_array(as.list(.jdv_state$session_view_kinds))
+    params$displays <- jdv_json_array(as.list(.jdv_object_displays))
+  }
   params$limits <- limits
   list(method = "hello", params = params)
 }
@@ -876,6 +881,10 @@ jdv_notifications <- function() {
 #' is refreshed manually. The viewer host can stop and resume following a view
 #' with the `view/track` request (see [jdv_spec]).
 #'
+#' A value that opens as an object view (see [jdv_spec]), such as a function, is
+#' not followed: without `track` it opens as a snapshot, and with `track = TRUE`
+#' it is an error.
+#'
 #' Tracking needs R 4.6.0 or later. Where it is not possible, including when the
 #' variable cannot be read safely, the view is still shown and a warning says it
 #' is not followed. A manual `view/refresh` request rebuilds from the current
@@ -896,6 +905,7 @@ jdv_view <- function(
 ) {
   .jdv_assert_active()
   expr <- substitute(x)
+  track_given <- !missing(track)
   if (missing(title)) {
     title <- deparse1(expr)
   }
@@ -904,15 +914,16 @@ jdv_view <- function(
   }
   # Find the binding before x is evaluated, and without evaluating anything.
   untracked <- NULL
+  version_warning <- FALSE
   found <- NULL
   if (track && is.symbol(expr)) {
     found <- .jdv_binding_lookup(as.character(expr), parent.frame())
     if (is.character(found)) {
       # Older R cannot track at all, so say so once per session rather than on
-      # every call.
+      # every call. The warning is marked as given only once it is given.
       if (identical(found, .jdv_track_version_reason)) {
         if (!isTRUE(.jdv_state$track_version_warned)) {
-          .jdv_state$track_version_warned <- TRUE
+          version_warning <- TRUE
           untracked <- found
         }
       } else {
@@ -951,6 +962,14 @@ jdv_view <- function(
   if (!isTRUE(.jdv_state$transport_hello)) {
     .jdv_notify(.jdv_json_encode(.jdv_hello()))
   }
+  # An object view does not follow a variable, and saying that it is not
+  # followed would be noise unless the caller asked for it.
+  object <- .jdv_object_selected(source)
+  if (object) {
+    found <- NULL
+    untracked <- NULL
+    version_warning <- FALSE
+  }
   prepared <- NULL
   if (!is.null(found) && !identical(source$access, "sequential")) {
     prepared <- .jdv_track_prepare(found$env, found$name, original)
@@ -960,15 +979,26 @@ jdv_view <- function(
     }
   }
   registered <- tryCatch(
-    .jdv_register_internal(
-      x,
-      title,
-      mode,
-      collation,
-      tracking = if (!is.null(prepared)) {
-        .jdv_tracking_json(prepared$name, "active")
+    {
+      if (object && track_given && track) {
+        jdv_abort(
+          "invalid_argument",
+          paste0(
+            "'track = TRUE' cannot be used for a value that opens as an ",
+            "object view; omit 'track' or set it to FALSE."
+          )
+        )
       }
-    ),
+      .jdv_register_internal(
+        x,
+        title,
+        mode,
+        collation,
+        tracking = if (!is.null(prepared)) {
+          .jdv_tracking_json(prepared$name, "active")
+        }
+      )
+    },
     error = function(error) {
       if (!isTRUE(.jdv_state$unloading) && !was_connected && !had_entries) {
         try(.jdv_transport_close("register_failed"), silent = TRUE)
@@ -1006,6 +1036,9 @@ jdv_view <- function(
     }
   )
   .jdv_state$transport_hello <- TRUE
+  if (version_warning) {
+    .jdv_state$track_version_warned <- TRUE
+  }
   if (!is.null(untracked)) {
     warning(
       "'",

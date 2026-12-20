@@ -783,15 +783,18 @@
   }
   x <- read$value
   # Follow the variable when R can read bindings safely, the node is a binding
-  # of the global environment, the value is not a stream, and the name can be
-  # shown in the descriptor; otherwise the view is a plain view of the current
-  # value. A view opened below a binding does not follow it.
+  # of the global environment, the value is not a stream or an object view,
+  # and the name can be shown in the descriptor; otherwise the view is a plain
+  # view of the current value. A view opened below a binding does not follow
+  # it.
   prepared <- NULL
+  source <- jdv_source(x)
   if (
     !length(resolved$steps) &&
       .jdv_track_supported() &&
       !is.null(.jdv_resource_utf8(name)) &&
-      !identical(jdv_source(x)$access, "sequential")
+      !identical(source$access, "sequential") &&
+      !.jdv_object_selected(source)
   ) {
     prepared <- .jdv_track_prepare(globalenv(), name, x)
     if (is.character(prepared)) {
