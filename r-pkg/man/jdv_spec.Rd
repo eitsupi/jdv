@@ -615,7 +615,9 @@ view only when it knows, before the connection starts, that the host accepts
 that kind. \code{hello} is sent without waiting for the host, so the host cannot
 announce this on the wire; how a host declares what it accepts is defined by
 each implementation (see the R producer extension and the reference host).
-Future view kinds follow the same rule.
+Future view kinds follow the same rule. The common protocol does not require
+a particular set of view kinds; a producer may specify a minimum set in its
+extension.
 
 \code{view_kinds} is optional and, when present, is an array of distinct non-empty
 strings: the view kinds the producer may send in this session. A producer
@@ -1720,7 +1722,7 @@ The \code{display} argument of \code{\link[=jdv_view]{jdv_view()}} and \code{\li
    \code{display} \tab Opens \cr
    \code{"auto"} \tab The view chosen by the table below. This is the default, and omitting the parameter has the same effect. \cr
    \code{"tree"} \tab A tree view. A value that opens as a grid, including a sequential one, returns \code{unsupported}. \cr
-   \code{"object"} \tab An object view with built-in representations, which never call a method defined for the value. \cr
+   \code{"object"} \tab An object view with built-in representations, which call no R method defined for the value and no code of an ALTREP class. \cr
    \code{"print"} \tab An object view with the output of \code{\link[=print]{print()}}, or of \code{\link[methods:show]{methods::show()}} for an S4 object, run once for this request. A sequential source returns \code{unsupported}. \cr
 }
 
@@ -1766,13 +1768,20 @@ captured output as \code{jdv.text}. The built-in representations are:\tabular{ll
 
 \code{jdv.source} has \code{metadata.language} set to \code{"r"}. A source reference is used
 only when its lines are held in memory; the producer never reads a source
-file. The description of a type gives the type from \code{\link[=typeof]{typeof()}}, and adds the
-class attribute, stored length, and \code{dim} attribute only when they can be
-read without calling a method and with bounded work; otherwise it gives the
-type alone. A stored length is not a row count or the number of rows left in
-a stream. For an explicit \code{"object"} display, the producer inspects the
-original value without calling a source adapter, and does not create,
-advance, take ownership of, or close a stream.
+file. Before calling \code{\link[=deparse]{deparse()}}, the producer inspects what it would print,
+without following environments or forcing promises. When the code holds a
+constant whose data an ALTREP class computes (reading it would run that
+class's code), or it cannot be inspected safely or within the producer's
+internal bounds, the code is not deparsed: the representation is one
+\code{jdv.text} describing the type of the value and why its code is omitted.
+These bounds are not part of the protocol. Code written in source does not
+hold such constants: a range such as \code{1:10} is a call there, not a value. The description of a type gives the type from \code{\link[=typeof]{typeof()}}, and
+adds the class attribute, stored length, and \code{dim} attribute only when they
+can be read without calling a method and with bounded work; otherwise it
+gives the type alone. A stored length is not a row count or the number of
+rows left in a stream. For an explicit \code{"object"} display, the producer
+inspects the original value without calling a source adapter, and does not
+create, advance, take ownership of, or close a stream.
 
 The text of all representations together is limited to 1 MiB of UTF-8, and
 the \code{view/open} notification and the response of \code{resources/open} or
@@ -1784,9 +1793,13 @@ a complete UTF-8 character, at the nearest line break when one is close, and
 marked with \code{truncated: true}; optional representations of lower priority are
 removed before the required plain text one is cut. Fitting the encoded
 messages reuses the text already generated and never runs \code{\link[=print]{print()}} or
-\code{\link[methods:show]{methods::show()}} again. These limits bound the result, not the memory or
-time used while generating it. An empty representation is valid; if non-empty
-content would be cut to nothing, the open fails with \code{limit_exceeded}.
+\code{\link[methods:show]{methods::show()}} again. Each representation is converted to UTF-8 when it is
+generated, before it is measured or cut; text that cannot be converted is
+replaced by the description of the type. These limits bound the result, not
+the memory or time used while generating it; the inspection before
+\code{\link[=deparse]{deparse()}} keeps that work roughly in line with its bounds without bounding
+it exactly. An empty representation is valid; if non-empty content would be
+cut to nothing, the open fails with \code{limit_exceeded}.
 
 The producer decides which view to open before it generates anything, then
 generates the representations, validates them, and only then registers the
