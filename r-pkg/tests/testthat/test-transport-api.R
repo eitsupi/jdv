@@ -1765,6 +1765,11 @@ local({
       )
       expect_true(responded, info = info)
       expect_true(eof, info = info)
+      # Stop here when a wait failed, so that the reads below do not bury the
+      # diagnostics under their own errors.
+      if (!responded || !eof) {
+        return()
+      }
       # The host saw the end of the connection after the three messages.
       expect_identical(
         jsonlite::fromJSON(paste0(host$result, ".eof")),
@@ -1807,9 +1812,16 @@ local({
     jdv_view(mtcars, title = "life-host-close-persistent")
     expect_identical(lifecycle_messages(host, 2L), c("hello", "view/open"))
     expect_true(file.create(host$control))
-    expect_true(poll_until(function() {
+    responded <- poll_until(function() {
       length(lifecycle_messages(host, 0L)) >= 3L
-    }))
+    })
+    expect_true(
+      responded,
+      info = paste(lifecycle_messages(host), collapse = ", ")
+    )
+    if (!responded) {
+      return()
+    }
     messages <- jsonlite::fromJSON(host$result, simplifyVector = FALSE)$messages
     expect_identical(
       lifecycle_messages(host),
