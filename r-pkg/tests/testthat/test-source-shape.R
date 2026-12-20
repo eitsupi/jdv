@@ -55,6 +55,17 @@ test_that("the tables of other packages are exactly the grid sources", {
     methods[methods[, 1] == "jdv_source", 2],
     c("data.frame", "matrix", "default")
   )
+  # Only jdv's own methods, not ones that other tests register at run time.
+  ns <- asNamespace("jdv")
+  grid <- grid[
+    vapply(
+      grid,
+      function(class) {
+        exists(paste0("jdv_source.", class), envir = ns, inherits = FALSE)
+      },
+      logical(1L)
+    )
+  ]
   listed <- unlist(lapply(.jdv_source_foreign_tables, `[[`, "classes"))
   # `also` lists only the packages' own subclasses of these.
   expect_setequal(listed, grid)
