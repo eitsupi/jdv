@@ -512,6 +512,8 @@ static double fingerprint_row_count(SEXP x)
     if (rows == R_NilValue) {
         count = 0.0;
     } else if (TYPEOF(rows) == INTSXP || TYPEOF(rows) == STRSXP) {
+        /* A malformed compact form such as c(NA, NA) does not get here:
+         * Rf_getAttrib() gives it as a double sequence. */
         R_xlen_t n = XLENGTH(rows);
         if (n <= INT_MAX) count = (double)n;
     }
