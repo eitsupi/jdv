@@ -882,8 +882,8 @@
 #' of the page that returned it. A token always requests validation. A checked
 #' page never silently drops its token to fit a byte limit. If even one entry
 #' cannot fit, expect `limit_exceeded`. Omitting both fields keeps the original
-#' weak consistency and the R producer's byte-for-byte legacy response for the
-#' same request and data. A false `want_token` behaves like omission.
+#' weak consistency, and the producer answers as it would without this
+#' extension. A false `want_token` behaves like omission.
 #'
 #' A node id identifies a resource. A token checks observations in its issuing
 #' session. Offsets address the live listing. No snapshot is held. Malformed
@@ -893,19 +893,20 @@
 #' retry an open automatically. Keep tokens with the originating connection and
 #' session and discard them on disconnect.
 #'
-#' A host controlling evaluation may send a `resources/invalidate` request with
-#' empty params after each user evaluation, including failed evaluations.
-#' Serialize this request before subsequent resource reads and await
-#' `{"invalidated":true}` in the result. It expires all checked pages
-#' independently of subscriptions. This host-to-producer operation is not
-#' exposed to browser clients by the reference hub. It does not itself announce
-#' a change. A poll or a viewer request alone does not expire pages.
-#' Without host invalidation at evaluation boundaries, including in consoles
-#' that cannot observe evaluations, checks cover only observed changes.
-#' On continuation the R producer checks the total count and the last ID
-#' of the preceding page at its original position. Changes that preserve
-#' both can go undetected, including replacement of one ID-less boundary
-#' item with another.
+#' A host that knows of an operation that may have changed the resources may
+#' send a `resources/invalidate` request with empty params to expire all
+#' outstanding checked pages. For example, a host controlling an interactive
+#' language session may send it after each user evaluation, including failed
+#' evaluations. Serialize this request before subsequent resource reads and
+#' await `{"invalidated":true}` in the result. It expires all checked pages
+#' independently of subscriptions. It does not itself announce a change. A poll
+#' or a viewer request alone does not expire pages.
+#'
+#' The protocol defines what a token is checked against, not how a producer
+#' observes changes. Each producer documents which changes it detects. Without
+#' host invalidation, checks cover only the changes the producer observes. A
+#' producer may give stronger guarantees, for example by checking a catalog
+#' revision or an object version.
 #'
 #' ## `resources/open`
 #'
@@ -1028,10 +1029,15 @@
 #' values. Continuation preserves earlier pages subject to these limits. Legacy
 #' requests allocate no page records. Subscription changes detected by polling,
 #' a mismatch in the selected binding's display metadata or a changed count
-#' observed on continuation expire all pages. Validation adds no full scan.
-#' Without explicit invalidation, unobserved insertions, deletions, replacement
-#' under the same name with identical metadata, and in-place changes can escape
-#' detection.
+#' observed on continuation expire all pages. Validation adds no full scan. On
+#' continuation it checks the total count and the last id of the preceding page
+#' at its original position. Changes that preserve both can go undetected,
+#' including replacement of one id-less boundary item with another. Without
+#' explicit invalidation, unobserved insertions, deletions, replacement under
+#' the same name with identical metadata, and in-place changes can escape
+#' detection. A request that omits both `want_token` and `token` receives a
+#' response byte for byte identical to one from a producer without checked
+#' listings, for the same request and data.
 #'
 #' Root ids retain their binding encoding. The reserved descendant form starts
 #' with `p:`, a byte-length-prefixed root id, then typed steps (`i` for a

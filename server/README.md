@@ -339,6 +339,20 @@ request from the same client for the same session, node, and offset, so a
 request for another page stays queued. `resources/open` is never coalesced
 because every open creates a new view.
 
+Checked resource listings pass through the same requests. A browser may add
+`want_token: true` or a `token` to `resources/children`, and a `token` to
+`resources/open`, only for a session whose `hello` declared
+`capabilities.resource_tokens: true`; otherwise the server answers `unsupported`
+without contacting the producer. A `want_token` that is not a Boolean, or a
+`token` that is not a non-empty string of at most 256 UTF-8 bytes, returns
+`invalid_request`. `want_token: false` means the same as omitting it and is
+forwarded to any producer. A successful checked `resources/children` result must
+carry a valid `token`, or it becomes an `invalid_request` error. A stale token
+comes back as the producer's `unavailable` error with its `details`. The server
+never sends `resources/invalidate` and does not accept it from browsers: that
+request is for a host that knows when the resources may have changed, such as
+one that controls evaluation in the session.
+
 A producer that declares `capabilities.resource_changes: true` (which requires
 `resources: true`; a hello that declares it without `resources`, or with a
 non-Boolean value, is rejected) can announce that its resource tree may have
