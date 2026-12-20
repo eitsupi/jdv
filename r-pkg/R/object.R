@@ -15,6 +15,10 @@
 }
 # The deparse() of a value stops after this many lines.
 .jdv_object_deparse_lines <- 100000L
+# What is inspected before deparse() is called: the most nodes, the deepest
+# nesting, and a rough bound on the bytes deparse() writes. These are not part
+# of the protocol and may change.
+.jdv_object_scan_limits <- c(100000, 256, 8 * 1024^2)
 
 # Object views are snapshots: they cannot be refreshed, tracked, or described
 # by a grid schema.
@@ -36,8 +40,12 @@
     builtin = ,
     special = ,
     symbol = TRUE,
+    # A class attribute that is not a plain character vector (for example an
+    # ALTREP one) is not read and keeps the value a tree.
     language = is.null(class_attribute) ||
-      identical(class_attribute, "formula"),
+      (.jdv_object_plain(class_attribute, "character") &&
+        length(class_attribute) == 1L &&
+        identical(class_attribute, "formula")),
     externalptr = ,
     weakref = ,
     bytecode = is.null(class_attribute),
@@ -59,6 +67,10 @@
   language = NULL,
   truncated = FALSE
 ) {
+  text <- .jdv_object_utf8(text)
+  if (is.null(text)) {
+    stop("The representation is not valid text.", call. = FALSE)
+  }
   metadata <- list()
   if (!is.null(language)) {
     metadata$language <- language
@@ -67,6 +79,32 @@
     metadata$truncated <- TRUE
   }
   list(type = type, media_type = "text/plain", data = text, metadata = metadata)
+}
+
+# `text` as one UTF-8 string, or NULL when it is not a single string that can
+# be converted without loss. Every representation is converted here, before
+# its bytes are measured or cut.
+.jdv_object_utf8 <- function(text) {
+  if (!is.character(text) || length(text) != 1L || is.na(text)) {
+    return(NULL)
+  }
+  encoding <- Encoding(text)
+  converted <- if (identical(encoding, "bytes")) {
+    NA_character_
+  } else if (identical(encoding, "UTF-8") || !nzchar(text)) {
+    text
+  } else if (identical(encoding, "latin1")) {
+    iconv(text, "latin1", "UTF-8", sub = NA)
+  } else if (isTRUE(l10n_info()[["UTF-8"]])) {
+    text
+  } else {
+    iconv(text, "", "UTF-8", sub = NA)
+  }
+  if (is.na(converted) || !validUTF8(converted)) {
+    return(NULL)
+  }
+  Encoding(converted) <- "UTF-8"
+  converted
 }
 
 .jdv_object_altrep <- function(x) {
@@ -92,15 +130,43 @@
   ) {
     return(NULL)
   }
-  value
+  converted <- lapply(value, .jdv_object_utf8)
+  if (any(vapply(converted, is.null, logical(1L)))) {
+    return(NULL)
+  }
+  unlist(converted)
 }
 
-# The deparsed code of `x`, bounded in lines. `deparse()` does not dispatch on
-# the class of the value and does not evaluate it. One line more than the bound
-# is requested so that a cut is noticed.
+# Whether deparse() can show `x`: "ok", "altrep" when it holds a constant whose
+# data an ALTREP class computes, or "limit" when it is too large or deep to
+# inspect, or holds something that is not safe to inspect.
+.jdv_object_scan <- function(x) {
+  .Call(C_jdv_object_scan, x, as.numeric(.jdv_object_scan_limits))
+}
+
+# The deparsed code of `x`, bounded in lines, or the reason it is not shown
+# when .jdv_object_scan() does not allow it.
+# `deparse()` does not evaluate the value and does not dispatch on its class;
+# `backtick` is given because its default calls mode(), which can dispatch on
+# the value. One line more than the bound is requested so that a cut is
+# noticed.
 .jdv_object_deparse <- function(x) {
+  status <- .jdv_object_scan(x)
+  if (!identical(status, "ok")) {
+    reason <- if (identical(status, "altrep")) {
+      "Source omitted because the value contains an ALTREP object."
+    } else {
+      "Source omitted because the value exceeds the inspection limit."
+    }
+    return(list(omitted = reason))
+  }
   bound <- .jdv_object_deparse_lines
-  lines <- deparse(x, width.cutoff = 80L, nlines = bound + 1L)
+  lines <- deparse(
+    x,
+    width.cutoff = 80L,
+    backtick = !identical(typeof(x), "symbol"),
+    nlines = bound + 1L
+  )
   truncated <- length(lines) > bound
   if (truncated) {
     lines <- lines[seq_len(bound)]
@@ -166,16 +232,35 @@
   if (first < 1L || last < first) {
     return(NULL)
   }
-  if (!isTRUE(fixed)) {
-    # Lines may hold several lines each; only those up to `last` are split.
-    lines <- lines[seq_len(min(last, length(lines)))]
-    lines <- unlist(strsplit(paste0(lines, "\n"), "\n", fixed = TRUE))
-  }
-  if (last > length(lines)) {
+  # srcfilecopy() always splits its lines; lines that may hold several lines
+  # each are not split here, and the code is deparsed instead. So is code that
+  # spans more lines than deparse() would show.
+  if (
+    !isTRUE(fixed) ||
+      last > length(lines) ||
+      last - first >= .jdv_object_deparse_lines
+  ) {
     return(NULL)
   }
   selected <- lines[first:last]
-  if (anyNA(selected) || !all(validUTF8(selected))) {
+  # Byte positions are those of the parsed text. They are used only for lines
+  # known to be UTF-8: marked so, or in a UTF-8 locale, or ASCII.
+  utf8_locale <- isTRUE(l10n_info()[["UTF-8"]])
+  usable <- function(line) {
+    !is.na(line) &&
+      validUTF8(line) &&
+      switch(
+        Encoding(line),
+        "UTF-8" = TRUE,
+        unknown = utf8_locale ||
+          !grepl("[^\\x01-\\x7f]", line, useBytes = TRUE),
+        FALSE
+      )
+  }
+  if (
+    sum(nchar(selected, type = "bytes")) > 4 * .jdv_object_text_limit ||
+      !all(vapply(selected, usable, logical(1L)))
+  ) {
     return(NULL)
   }
   # Byte positions, not columns, since a tab or a wide character takes more
@@ -194,7 +279,18 @@
   if (any(vapply(pieces, is.null, logical(1L)))) {
     return(NULL)
   }
-  text <- paste(unlist(pieces), collapse = "\n")
+  # Mark each piece before joining them, so that none is converted from the
+  # native encoding while it is joined.
+  pieces <- vapply(
+    pieces,
+    function(piece) {
+      Encoding(piece) <- "UTF-8"
+      piece
+    },
+    character(1L),
+    USE.NAMES = FALSE
+  )
+  text <- paste(pieces, collapse = "\n")
   Encoding(text) <- "UTF-8"
   text
 }
@@ -237,43 +333,51 @@
 
 # The built-in representations of `x`, in the recommended order.
 .jdv_object_builtin <- function(x) {
-  source <- function(deparsed) {
-    .jdv_object_representation(
-      "jdv.source",
-      deparsed$text,
-      language = "r",
-      truncated = deparsed$truncated
-    )
-  }
   text <- function(text, truncated = FALSE) {
     .jdv_object_representation("jdv.text", text, truncated = truncated)
+  }
+  # The code of `code` (`x` or the expression of a quosure) as the first
+  # representation, followed by `extra`. Code that is not shown leaves one
+  # plain text description of `x` and the reason.
+  show <- function(deparsed, type = "jdv.source", extra = list()) {
+    if (!is.null(deparsed$omitted)) {
+      return(list(text(paste0(
+        .jdv_object_type_text(x),
+        "\n",
+        deparsed$omitted
+      ))))
+    }
+    first <- .jdv_object_representation(
+      type,
+      deparsed$text,
+      language = if (identical(type, "jdv.source")) "r",
+      truncated = deparsed$truncated
+    )
+    c(list(first), extra)
   }
   switch(
     typeof(x),
     closure = {
       kept <- .jdv_object_srcref_text(x)
-      list(source(
+      show(
         if (is.null(kept)) {
           .jdv_object_deparse(x)
         } else {
           list(text = kept, truncated = FALSE)
         }
-      ))
+      )
     },
     builtin = ,
-    special = {
-      deparsed <- .jdv_object_deparse(x)
-      list(text(deparsed$text, deparsed$truncated))
-    },
+    special = show(.jdv_object_deparse(x), type = "jdv.text"),
     symbol = ,
-    expression = list(source(.jdv_object_deparse(x))),
+    expression = show(.jdv_object_deparse(x)),
     language = if ("quosure" %in% .jdv_object_class(x)) {
-      list(
-        source(.jdv_object_deparse(.subset2(x, 2L))),
-        text("The environment of this quosure is not shown.")
+      show(
+        .jdv_object_deparse(.subset2(x, 2L)),
+        extra = list(text("The environment of this quosure is not shown."))
       )
     } else {
-      list(source(.jdv_object_deparse(x)))
+      show(.jdv_object_deparse(x))
     },
     list(text(.jdv_object_type_text(x)))
   )
@@ -286,11 +390,15 @@
   tryCatch(
     .jdv_object_builtin(x),
     error = function(error) {
-      text <- tryCatch(
-        .jdv_object_type_text(x),
-        error = function(error) paste0("type: ", typeof(x))
+      tryCatch(
+        list(.jdv_object_representation("jdv.text", .jdv_object_type_text(x))),
+        error = function(error) {
+          list(.jdv_object_representation(
+            "jdv.text",
+            paste0("type: ", typeof(x))
+          ))
+        }
       )
-      list(.jdv_object_representation("jdv.text", text))
     }
   )
 }

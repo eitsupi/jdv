@@ -329,6 +329,158 @@ SEXP C_jdv_tree_altrep(SEXP x)
     return Rf_ScalarLogical(ALTREP(x));
 }
 
+/*
+ * Check, before deparse() is called, that it can show `x` without running the
+ * code of an ALTREP class and with roughly bounded work. deparse() reads every
+ * element of the constants it prints, so a constant whose data an ALTREP class
+ * computes would run that class's code. Environments, external pointers, and
+ * weak references are printed as placeholders and are not followed; no
+ * promise is forced. `limits` holds the most nodes to visit, the deepest
+ * nesting, and a rough bound on the bytes deparse() writes. Returns "ok",
+ * "altrep", or "limit" (too large, too deep, or not safe to inspect).
+ */
+typedef struct {
+    SEXP node;
+    int depth;
+} object_scan_item;
+
+typedef struct {
+    object_scan_item *stack;
+    R_xlen_t top;
+    R_xlen_t capacity;
+    int depth;
+    double bytes;
+    int full;
+} object_scan_state;
+
+static int object_scan_push(object_scan_state *state, SEXP node, int depth)
+{
+    if (state->top >= state->capacity) {
+        state->full = 1;
+        return 0;
+    }
+    state->stack[state->top].node = node;
+    state->stack[state->top].depth = depth;
+    state->top++;
+    return 1;
+}
+
+static SEXP object_scan_attribute(SEXP tag, SEXP value, void *data)
+{
+    object_scan_state *state = (object_scan_state *)data;
+    if (TYPEOF(tag) == SYMSXP) state->bytes += LENGTH(PRINTNAME(tag)) + 4;
+    if (!object_scan_push(state, value, state->depth + 1)) return R_NilValue;
+    return NULL;
+}
+
+static void object_scan_attributes(object_scan_state *state, SEXP node, int depth)
+{
+    state->depth = depth;
+#if JDV_HAS_R46_API
+    R_mapAttrib(node, object_scan_attribute, state);
+#else
+    for (SEXP cell = ATTRIB(node); cell != R_NilValue; cell = CDR(cell)) {
+        if (object_scan_attribute(TAG(cell), CAR(cell), state) != NULL) break;
+    }
+#endif
+}
+
+SEXP C_jdv_object_scan(SEXP x, SEXP limits)
+{
+    if (TYPEOF(limits) != REALSXP || XLENGTH(limits) != 3)
+        Rf_error("invalid object scan limits");
+    double max_visits = REAL(limits)[0];
+    double max_depth = REAL(limits)[1];
+    double max_bytes = REAL(limits)[2];
+    object_scan_state state;
+    state.capacity = (R_xlen_t)max_visits + 1;
+    state.stack = (object_scan_item *)R_alloc(state.capacity,
+                                              sizeof(object_scan_item));
+    state.top = 0;
+    state.depth = 0;
+    state.bytes = 0.0;
+    state.full = 0;
+    double visits = 0.0;
+    object_scan_push(&state, x, 0);
+    while (state.top > 0) {
+        object_scan_item item = state.stack[--state.top];
+        SEXP node = item.node;
+        visits += 1.0;
+        if (visits > max_visits || item.depth > max_depth)
+            return Rf_mkString("limit");
+        if (((R_xlen_t)visits & 4095) == 0) R_CheckUserInterrupt();
+        if (ALTREP(node)) return Rf_mkString("altrep");
+        state.bytes += 16.0;
+        object_scan_attributes(&state, node, item.depth);
+        if (state.full) return Rf_mkString("limit");
+        switch (TYPEOF(node)) {
+        case NILSXP:
+        case ENVSXP:
+        case EXTPTRSXP:
+        case WEAKREFSXP:
+        case SPECIALSXP:
+        case BUILTINSXP:
+        case S4SXP:
+            break;
+        case SYMSXP:
+            state.bytes += LENGTH(PRINTNAME(node)) + 2;
+            break;
+        case LISTSXP:
+        case LANGSXP:
+            for (SEXP cell = node; cell != R_NilValue; cell = CDR(cell)) {
+                if (TYPEOF(cell) != LISTSXP && TYPEOF(cell) != LANGSXP)
+                    return Rf_mkString("limit");
+                SEXP tag = TAG(cell);
+                if (TYPEOF(tag) == SYMSXP)
+                    state.bytes += LENGTH(PRINTNAME(tag)) + 4;
+                if (!object_scan_push(&state, CAR(cell), item.depth + 1))
+                    return Rf_mkString("limit");
+            }
+            break;
+        case CLOSXP:
+#if JDV_HAS_R46_API
+            if (!object_scan_push(&state, R_ClosureFormals(node), item.depth + 1) ||
+                !object_scan_push(&state, R_ClosureExpr(node), item.depth + 1))
+                return Rf_mkString("limit");
+            break;
+#else
+            return Rf_mkString("limit");
+#endif
+        case VECSXP:
+        case EXPRSXP: {
+            R_xlen_t length = XLENGTH(node);
+            if ((double)length > max_visits) return Rf_mkString("limit");
+            for (R_xlen_t i = 0; i < length; i++) {
+                if (!object_scan_push(&state, VECTOR_ELT(node, i), item.depth + 1))
+                    return Rf_mkString("limit");
+            }
+            break;
+        }
+        case STRSXP: {
+            R_xlen_t length = XLENGTH(node);
+            if ((double)length * 4.0 > max_bytes) return Rf_mkString("limit");
+            for (R_xlen_t i = 0; i < length; i++) {
+                SEXP element = STRING_ELT(node, i);
+                state.bytes += (element == NA_STRING ? 2 : LENGTH(element)) + 4;
+                if (state.bytes > max_bytes) return Rf_mkString("limit");
+            }
+            break;
+        }
+        case LGLSXP:
+        case INTSXP:
+        case REALSXP:
+        case CPLXSXP:
+        case RAWSXP:
+            state.bytes += (double)XLENGTH(node) * 24.0;
+            break;
+        default:
+            return Rf_mkString("limit");
+        }
+        if (state.bytes > max_bytes) return Rf_mkString("limit");
+    }
+    return Rf_mkString("ok");
+}
+
 SEXP C_jdv_tree_scalar_text(SEXP x)
 {
     if (!tree_vector_type(TYPEOF(x)) || TYPEOF(x) == VECSXP ||

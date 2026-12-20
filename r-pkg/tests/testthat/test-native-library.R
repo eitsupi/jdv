@@ -42,6 +42,7 @@ test_that("the native library registers only its private routines", {
           "vector_page"
         )
       ),
+      "C_jdv_object_scan",
       "C_jdv_weakref_make",
       "C_jdv_weakref_key",
       "C_jdv_binding_read",

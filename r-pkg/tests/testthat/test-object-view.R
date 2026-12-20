@@ -192,6 +192,175 @@ local({
     )
   })
 
+  test_that("deparsing calls no method of the value", {
+    runs <- 0L
+    counting <- function(x, i, ...) {
+      runs <<- runs + 1L
+      .subset2(x, i)
+    }
+    registerS3method("[[", "jdv_test_language", counting)
+    x <- structure(quote(a + b), class = "jdv_test_language")
+    # deparse() with its default `backtick` calls mode(), which dispatches.
+    invisible(deparse(x))
+    expect_identical(runs, 1L)
+    runs <- 0L
+    representation <- .jdv_object_builtin(x)[[1L]]
+    expect_identical(representation$type, "jdv.source")
+    expect_match(representation$data, "a + b", fixed = TRUE)
+    expect_identical(runs, 0L)
+  })
+
+  test_that("code holding an ALTREP constant is not deparsed", {
+    omitted <- "Source omitted because the value contains an ALTREP object."
+    check <- function(x, type) {
+      representations <- .jdv_object_builtin(x)
+      expect_length(representations, 1L)
+      expect_identical(representations[[1L]]$type, "jdv.text")
+      expect_identical(
+        representations[[1L]]$data,
+        paste0(.jdv_object_type_text(x), "\n", omitted)
+      )
+      expect_match(representations[[1L]]$data, paste0("^type: ", type))
+      expect_null(representations[[1L]]$metadata$truncated)
+    }
+    check(call("f", 1:10), "language")
+    holding <- expression(NULL)
+    holding[[1L]] <- 1:10
+    check(holding, "expression")
+    f <- function(x) {
+      NULL
+    }
+    body(f) <- call("g", 1:10)
+    check(f, "closure")
+    g <- function(x = 1) {
+      x
+    }
+    formals(g)$x <- 1:10
+    check(g, "closure")
+    check(structure(quote(f(x)), extra = 1:10), "language")
+    quosure <- structure(
+      call("~", call("f", 1:10)),
+      class = c("quosure", "formula"),
+      .Environment = globalenv()
+    )
+    representations <- .jdv_object_builtin(quosure)
+    expect_length(representations, 1L)
+    expect_identical(
+      representations[[1L]]$data,
+      paste0("type: language\nclass: quosure, formula\n", omitted)
+    )
+    # Code written in the source is a call to `:`, not a constant.
+    expect_identical(.jdv_object_builtin(quote(f(1:10)))[[1L]]$data, "f(1:10)")
+  })
+
+  test_that("an ALTREP vector of another package is not read", {
+    skip_if_not_installed("arrow")
+    values <- as.vector(arrow::Array$create(c(1.5, 2.5)))
+    skip_if_not(.jdv_object_altrep(values), "arrow returned a plain vector")
+    expect_identical(.jdv_object_scan(call("f", values)), "altrep")
+  })
+
+  test_that("code too large or deep to inspect is not deparsed", {
+    limit <- "Source omitted because the value exceeds the inspection limit."
+    wide <- as.call(c(list(as.name("{")), rep(list(quote(x)), 200000)))
+    expect_identical(
+      .jdv_object_builtin(wide)[[1L]]$data,
+      paste0("type: language\n", limit)
+    )
+    deep <- quote(x)
+    for (index in seq_len(300L)) {
+      deep <- call("f", deep)
+    }
+    expect_identical(.jdv_object_scan(deep), "limit")
+    expect_identical(.jdv_object_scan(call("f", strrep("x", 9e6))), "limit")
+    expect_identical(.jdv_object_scan(call("f", rnorm(5e5))), "limit")
+    expect_identical(.jdv_object_scan(call("f", new.env())), "ok")
+  })
+
+  test_that("compiled functions without kept source are deparsed", {
+    compiled <- compiler::cmpfun(utils::removeSource(function(x) x + 1))
+    representation <- .jdv_object_builtin(compiled)[[1L]]
+    expect_identical(representation$type, "jdv.source")
+    expect_identical(
+      representation$data,
+      paste(deparse(compiled, backtick = TRUE), collapse = "\n")
+    )
+    expect_identical(.jdv_object_scan(stats::lm), "ok")
+    expect_identical(.jdv_object_builtin(stats::lm)[[1L]]$type, "jdv.source")
+  })
+
+  test_that("representations are converted to UTF-8 before they are cut", {
+    latin1 <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+    Encoding(latin1) <- "latin1"
+    converted <- .jdv_object_utf8(latin1)
+    expect_identical(Encoding(converted), "UTF-8")
+    expect_identical(
+      charToRaw(converted),
+      as.raw(c(0x63, 0x61, 0x66, 0xc3, 0xa9))
+    )
+    representation <- .jdv_object_representation("jdv.text", latin1)
+    expect_identical(representation$data, converted)
+    truncated <- .jdv_object_truncate(representation, 4)
+    expect_identical(truncated$data, "caf")
+    expect_identical(.jdv_object_truncate(representation, 5)$data, converted)
+    bytes <- "caf\xe9"
+    Encoding(bytes) <- "bytes"
+    expect_null(.jdv_object_utf8(bytes))
+    expect_null(.jdv_object_utf8(NA_character_))
+    expect_error(
+      .jdv_object_representation("jdv.text", bytes),
+      "not valid text"
+    )
+    # A value whose text cannot be converted is described by its type.
+    local_mocked_bindings(
+      .jdv_object_deparse = function(x) list(text = bytes, truncated = FALSE)
+    )
+    representations <- .jdv_object_generate(quote(f(x)))
+    expect_identical(representations[[1L]]$data, "type: language")
+  })
+
+  test_that("text from a non-UTF-8 locale is converted to UTF-8", {
+    skip_on_cran()
+    skip_on_os("windows")
+    skip_if_not_installed("callr")
+    result <- callr::r(
+      function(libpath) {
+        .libPaths(libpath)
+        namespace <- loadNamespace("jdv")
+        if (!exists(".jdv_object_utf8", envir = namespace)) {
+          return(NULL)
+        }
+        stopifnot(!l10n_info()[["UTF-8"]])
+        latin1 <- rawToChar(as.raw(c(0x63, 0x61, 0x66, 0xe9)))
+        Encoding(latin1) <- "latin1"
+        representation <- namespace$.jdv_object_representation(
+          "jdv.text",
+          latin1
+        )
+        list(
+          raw = charToRaw(representation$data),
+          one = charToRaw(namespace$.jdv_object_truncate(
+            representation,
+            4
+          )$data),
+          two = charToRaw(namespace$.jdv_object_truncate(
+            representation,
+            5
+          )$data)
+        )
+      },
+      args = list(libpath = .libPaths()),
+      env = c(callr::rcmd_safe_env(), LC_ALL = "C"),
+      timeout = 60
+    )
+    if (is.null(result)) {
+      skip("An installed jdv package with object views is required")
+    }
+    expect_identical(result$raw, as.raw(c(0x63, 0x61, 0x66, 0xc3, 0xa9)))
+    expect_identical(result$one, as.raw(c(0x63, 0x61, 0x66)))
+    expect_identical(result$two, result$raw)
+  })
+
   test_that("a failing built-in representation falls back to the type", {
     local_mocked_bindings(.jdv_object_deparse = function(x) stop("boom"))
     quosure <- structure(
@@ -294,7 +463,10 @@ local({
     `[.jdv_test_srcref` <- length.jdv_test_srcref
     registerS3method("length", "jdv_test_srcref", length.jdv_test_srcref)
     registerS3method("[", "jdv_test_srcref", `[.jdv_test_srcref`)
-    plain <- with_source(function(env) env$lines <- "abcdef")
+    plain <- with_source(function(env) {
+      env$lines <- "abcdef"
+      env$fixedNewlines <- TRUE
+    })
     srcref <- attr(plain, "srcref")
     class(srcref) <- "jdv_test_srcref"
     attr(plain, "srcref") <- srcref
