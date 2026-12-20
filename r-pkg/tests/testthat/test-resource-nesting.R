@@ -534,3 +534,28 @@ test_that("continuing a page whose parent is gone or changed kind is stale", {
     "stale"
   )
 })
+
+test_that("continuing a page whose parent became a cycle is stale", {
+  skip_if_not(.jdv_track_supported())
+  res_session()
+  inner <- new.env()
+  inner$a <- 1
+  inner$b <- 2
+  res_assign(jdvnest_turn = list(e = inner))
+  page <- nest_expand("jdvnest_turn")
+  parent <- res_child_of(page, "e")$id
+  first <- res_children(node = parent, token = page$token, limit = 1)$result
+  # The same bindings, but `e` is now the global environment itself.
+  assign("a", 1, globalenv())
+  assign("jdvnest_turn", list(e = globalenv()), globalenv())
+  withr::defer(suppressWarnings(rm("a", envir = globalenv())))
+  expect_identical(
+    res_children(
+      node = parent,
+      offset = first$next_offset,
+      token = first$token,
+      limit = 1
+    )$error$details$reason,
+    "stale"
+  )
+})

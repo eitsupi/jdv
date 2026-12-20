@@ -138,7 +138,9 @@
 # not move with the content.
 .jdv_resource_validate_continuation <- function(record, resolved, offset) {
   .jdv_resource_check_names(resolved, record$parent_observations)
-  if (!resolved$read$status %in% c("value", "forced")) {
+  # A parent that can no longer be expanded, for example one that now refers
+  # back to its own path, would end the listing early without saying so.
+  if (!isTRUE(resolved$expandable)) {
     .jdv_resource_stale(changed = TRUE)
   }
   x <- resolved$read$value
