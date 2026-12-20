@@ -169,6 +169,13 @@ generation still offers it. An object view whose representations break the
 protocol rules shows an error instead of content. Every object view has a Close
 button in the list.
 
+When a session's `hello` lists `displays`, the rows of its object trees and of
+its Resource Tree also offer the displays the viewer knows besides the default
+Open: Open as tree (`tree`) and Print (`print`), which asks the producer to run
+the value's printing method once and can run any code. The default Open never
+sends a display, and a picked display is sent once, for that click only; it is
+not sent again on a retry, a reconnection, or a redraw.
+
 A child open waiting for R is shown separately from page loading. Snapshot sort,
 filter, and page changes keep working without canceling that original cell
 request. Its child opens automatically when R handles it at the prompt, provided
@@ -334,16 +341,20 @@ steps use tree path forms. The column must have `drillable: true`, and the
 grid's `capabilities.children` must be true. Object child pages are capped at
 500 entries; paths are capped at 32 steps. Opening a child registers a captured
 value as a new view. Closing a child releases that view without closing its
-parent. Responses use `type: "response"` and carry the original client id. A
-`busy` event is informational and does not cancel the request. A client may send
-`{"type":"cancel","id":"page-1","session":"r-1234-1"}`; it is forwarded as an R
-`cancel` notification when the request was already sent. Unsent `grid/rows` and
-`object/children` requests use separate coalescing rules. For the same client,
-session, view, and generation, an unsent `grid/rows` request is replaced by the
-latest page request. An unsent `object/children` request is replaced only by a
-new request with the same full typed path; a different path stays in its own
-lane. A request already sent to R is allowed to finish; later requests in the
-same lane wait behind it.
+parent. A `display` parameter of `object/open` or `resources/open` must be a
+non-empty string listed in the session's `hello.params.displays`; the server
+answers any other value with an `invalid_request` or `unsupported` error and
+does not forward the request. The names are defined by the producer and are
+forwarded unchanged. Responses use `type: "response"` and carry the original
+client id. A `busy` event is informational and does not cancel the request. A
+client may send `{"type":"cancel","id":"page-1","session":"r-1234-1"}`; it is
+forwarded as an R `cancel` notification when the request was already sent.
+Unsent `grid/rows` and `object/children` requests use separate coalescing rules.
+For the same client, session, view, and generation, an unsent `grid/rows`
+request is replaced by the latest page request. An unsent `object/children`
+request is replaced only by a new request with the same full typed path; a
+different path stays in its own lane. A request already sent to R is allowed to
+finish; later requests in the same lane wait behind it.
 
 `view/refresh` takes only `view` and `generation` and asks R to rebuild the view
 as the next generation; it is offered by views whose descriptor has

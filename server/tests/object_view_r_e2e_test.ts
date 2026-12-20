@@ -89,6 +89,13 @@ Deno.test({
       "  x + 1",
       "}",
       "holder <- list(double = function(y) y * 2, values = 1:3)",
+      "print_calls <- 0L",
+      "print.e2e_shown <- function(x, ...) {",
+      "  print_calls <<- print_calls + 1L",
+      '  cat("print call", print_calls, "\\n")',
+      "  invisible(x)",
+      "}",
+      'e2e_target <- structure(list(), class = "e2e_shown")',
       'function_id <- jdv_view(increment, title = "increment")',
       'tree_id <- jdv_view(holder, title = "holder")',
       'cat("READY\\t", function_id, "\\t", tree_id, "\\t", Sys.getpid(), "\\n", sep = "")',
@@ -220,6 +227,77 @@ Deno.test({
             document.querySelector("#tree-title")?.textContent === "holder",
         );
         assertEquals((await evaluate(page, shown)).objectHidden, true);
+
+        // The session offers the other displays as separate buttons. A tree
+        // child function opens as a tree on request.
+        await clickButton(
+          page,
+          "Open as tree",
+          "#tree-child-list li",
+          0,
+          "double",
+        );
+        await waitFor(
+          page,
+          () =>
+            document.querySelector("#tree-viewer")?.hidden === false &&
+            document.querySelectorAll("#view-breadcrumb li").length === 2,
+        );
+        assertEquals((await evaluate(page, shown)).objectHidden, true);
+
+        // The Resource Tree prints a binding once when asked.
+        await waitFor(
+          page,
+          () =>
+            Array.from(document.querySelectorAll("#resources .resource-label"))
+              .some((label) => label.textContent === "e2e_target"),
+        );
+        await clickButton(
+          page,
+          "Print (runs code)",
+          "#resources .resource-row",
+          0,
+          "e2e_target",
+        );
+        await waitFor(
+          page,
+          () =>
+            document.querySelector("#object-viewer")?.hidden === false &&
+            document.querySelector("#object-content")?.textContent ===
+              "print call 1 \n",
+        );
+        const printedView = await evaluate(page, shown);
+        assertEquals([printedView.type, printedView.language], ["Text", null]);
+        // The default Open of a function shows its source, and the tree
+        // display its structure.
+        await clickButton(
+          page,
+          "Open",
+          "#resources .resource-row",
+          0,
+          "increment",
+        );
+        await waitFor(
+          page,
+          () =>
+            document.querySelector("#object-viewer")?.hidden === false &&
+            document.querySelector("#object-content")?.textContent?.includes(
+                "x + 1",
+              ) === true,
+        );
+        await clickButton(
+          page,
+          "Open as tree",
+          "#resources .resource-row",
+          0,
+          "increment",
+        );
+        await waitFor(
+          page,
+          () =>
+            document.querySelector("#tree-viewer")?.hidden === false &&
+            document.querySelector("#tree-title")?.textContent === "increment",
+        );
         assertEquals(pageErrors, []);
       });
     } catch (error) {

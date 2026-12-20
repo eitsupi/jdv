@@ -4187,3 +4187,115 @@ Deno.test("view/tracking updates the cached descriptor and reaches browsers for 
     f.hub.close();
   }
 });
+
+Deno.test("a display is forwarded only when the session's hello lists it", async () => {
+  const hub = new Hub();
+  const connection = new MemoryConnection();
+  hub.acceptProducer(connection);
+  connection.inject({
+    id: "hello",
+    method: "hello",
+    params: {
+      protocol: 1,
+      session: "r-85-1",
+      producer: { name: "test", version: "1" },
+      capabilities: { resources: true },
+      view_kinds: ["grid", "tree", "object"],
+      displays: ["auto", "tree", "acme-extension"],
+      limits: { ...DEFAULT_LIMITS },
+    },
+  });
+  const browser = new MemoryBrowser();
+  hub.attach(browser);
+  openTree(connection, "tree-root");
+  await browser.nextMessage((message) => message.type === "view/open");
+  const objectOpen = (id: string, display: unknown) =>
+    hub.handleBrowser(browser, {
+      type: "request",
+      id,
+      session: "r-85-1",
+      method: "object/open",
+      params: {
+        view: "tree-root",
+        generation: 1,
+        path: [{ type: "index", index: 1 }],
+        display,
+      },
+    });
+  const resourceOpen = (id: string, display: unknown) =>
+    hub.handleBrowser(browser, {
+      type: "request",
+      id,
+      session: "r-85-1",
+      method: "resources/open",
+      params: { node: "b:x", display },
+    });
+  const errorOf = (id: string) =>
+    browser.messages.find((message) =>
+      message.type === "error" && message.id === id
+    )?.code;
+
+  objectOpen("unlisted", "print");
+  resourceOpen("unlisted-resource", "object");
+  objectOpen("empty", "");
+  resourceOpen("number", 1);
+  assertEquals(
+    [
+      errorOf("unlisted"),
+      errorOf("unlisted-resource"),
+      errorOf("empty"),
+      errorOf("number"),
+    ],
+    ["unsupported", "unsupported", "invalid_request", "invalid_request"],
+  );
+  assertEquals(connection.writes.length, 0);
+
+  // Listed names, including a producer-defined one, reach the producer.
+  objectOpen("listed", "tree");
+  const forwarded = await connection.nextWrite(0);
+  assertEquals(forwarded.method, "object/open");
+  assertEquals((forwarded.params as JsonRecord).display, "tree");
+  resourceOpen("extension", "acme-extension");
+  const extension = await connection.nextWrite(1);
+  assertEquals(extension.method, "resources/open");
+  assertEquals((extension.params as JsonRecord).display, "acme-extension");
+  hub.close();
+});
+
+Deno.test("a session whose hello lists no displays accepts none", async () => {
+  const hub = new Hub();
+  const connection = new MemoryConnection();
+  hub.acceptProducer(connection);
+  connection.inject({
+    id: "hello",
+    method: "hello",
+    params: {
+      protocol: 1,
+      session: "r-86-1",
+      producer: { name: "test", version: "1" },
+      limits: { ...DEFAULT_LIMITS },
+    },
+  });
+  const browser = new MemoryBrowser();
+  hub.attach(browser);
+  openTree(connection, "tree-root");
+  await browser.nextMessage((message) => message.type === "view/open");
+  hub.handleBrowser(browser, {
+    type: "request",
+    id: "auto",
+    session: "r-86-1",
+    method: "object/open",
+    params: {
+      view: "tree-root",
+      generation: 1,
+      path: [{ type: "index", index: 1 }],
+      display: "auto",
+    },
+  });
+  const error = await browser.nextMessage((message) =>
+    message.type === "error" && message.id === "auto"
+  );
+  assertEquals(error.code, "unsupported");
+  assertEquals(connection.writes.length, 0);
+  hub.close();
+});
