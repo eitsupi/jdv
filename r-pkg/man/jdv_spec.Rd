@@ -1002,10 +1002,12 @@ length is positive; an S4 object when it has a slot. A node 32 steps below
 the global environment has \code{has_children: false}. A value that is the global
 environment or one of the values on its own path is listed with
 \code{has_children: false} and \code{unavailable: "cycle"}, and it can still be opened.
-A pairlist longer than 5,000 elements, or a cyclic one, has
-\code{has_children: false}, and listing its children returns \code{limit_exceeded}.
-Because the global environment changes between requests, the weak consistency
-of the common protocol applies to paging.
+\code{resources/children} on such a node, or on a node at the depth limit, returns
+an empty page, and an id that continues past it is \code{unavailable}. A pairlist
+longer than 5,000 elements, or a cyclic one, has \code{has_children: false}, and
+listing its children returns \code{limit_exceeded}. Because the global environment
+changes between requests, the weak consistency of the common protocol applies
+to paging.
 
 The R producer declares \code{resource_tokens} when resources are enabled. It
 retains at most 64 checked pages and 16 MiB of encoded page charges, evicting
@@ -1038,13 +1040,14 @@ Checked listings below the root work as at the root. Opening or expanding a
 node with a token compares the element names observed along its path and the
 entry built from its current value (kind, class, type, summary, size, and
 whether it has children) with the ones the page returned. Continuing a page
-below the root also compares the element names on the parent's path, the
-count, and the child at the end of the previous page: its id for bindings and
-slots, and its element name for positions, since a position keeps its id when
-the elements move. A replacement with an equal description, for example a
-number replaced by another number under the same name, is detected only after
-explicit invalidation; so are insertions and deletions in a list without
-unique names that keep the count and the names at the boundary.
+below the root also compares the element names on the parent's path, the kind
+of its children (bindings, slots, or positions), the count, and the child at
+the end of the previous page: its id for bindings and slots, and its element
+name for positions, since a position keeps its id when the elements move. A
+replacement with an equal description, for example a number replaced by
+another number under the same name, is detected only after explicit
+invalidation; so are insertions and deletions in a list without unique names
+that keep the count and the names at the boundary.
 
 An id names a binding, not its value. It is \verb{b:} followed by the UTF-8 name,
 or \verb{h:} followed by the lowercase hex of the bytes of a name that is not

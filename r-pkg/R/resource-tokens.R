@@ -87,15 +87,7 @@
     .jdv_resource_stale()
   }
   index <- match(node, record$ids)
-  resolved <- tryCatch(
-    .jdv_resource_resolve(node),
-    jdv_query_error = function(error) {
-      if (identical(error$code, "unavailable")) {
-        .jdv_resource_stale(changed = TRUE)
-      }
-      stop(error)
-    }
-  )
+  resolved <- .jdv_resource_resolve_checked(node)
   if (length(resolved$steps)) {
     .jdv_resource_check_names(resolved, record$observations[[index]])
   }
@@ -104,6 +96,20 @@
     .jdv_resource_stale(changed = TRUE)
   }
   resolved
+}
+
+# Resolve a node for a checked request: a node that no longer resolves has
+# changed since it was listed, so it is stale rather than merely unavailable.
+.jdv_resource_resolve_checked <- function(node) {
+  tryCatch(
+    .jdv_resource_resolve(node),
+    jdv_query_error = function(error) {
+      if (identical(error$code, "unavailable")) {
+        .jdv_resource_stale(changed = TRUE)
+      }
+      stop(error)
+    }
+  )
 }
 
 # The element names observed along a path must still be the same. Named steps
@@ -137,6 +143,11 @@
   }
   x <- resolved$read$value
   info <- .jdv_tree_info(x)
+  # The node must still list the same kind of children: positions of an
+  # unnamed list are not comparable with the bindings of an environment.
+  if (!identical(.jdv_resource_child_step(info), record$child_step)) {
+    .jdv_resource_stale(changed = TRUE)
+  }
   listed <- .jdv_resource_child_steps(x, info, offset - 1, 1)
   if (
     !identical(as.double(listed$total), record$total) || !length(listed$steps)
@@ -230,6 +241,7 @@
     items = items,
     observations = lapply(items, attr, which = "jdv_path_names", exact = TRUE),
     parent_observations = attr(page, "jdv_parent_names", exact = TRUE),
+    child_step = attr(page, "jdv_child_step", exact = TRUE),
     bytes = bytes
   )
   .jdv_state$res_pages <- pages

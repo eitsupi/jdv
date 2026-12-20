@@ -454,3 +454,83 @@ test_that("checked navigation passes through unnamed elements", {
     "stale"
   )
 })
+
+test_that("a classed or ALTREP dim attribute is not read for the summary", {
+  res_session()
+  called <- FALSE
+  registerS3method(
+    "is.numeric",
+    "jdvnest_dim",
+    function(x) {
+      called <<- TRUE
+      stop("method called")
+    },
+    envir = globalenv()
+  )
+  m <- matrix(1:6, 2)
+  attr(m, "dim") <- structure(c(2L, 3L), class = "jdvnest_dim")
+  res_assign(jdvnest_dim_box = list(m = 1:6))
+  box <- get("jdvnest_dim_box", globalenv())
+  box$m <- m
+  assign("jdvnest_dim_box", box, globalenv())
+  entry <- res_child_of(nest_expand("jdvnest_dim_box", checked = FALSE), "m")
+  expect_null(entry$dim)
+  expect_false(called)
+})
+
+test_that("nodes on a cycle or at the depth limit list no children", {
+  res_session()
+  env <- new.env()
+  env$self <- env
+  res_assign(jdvnest_loop = env, jdvnest_gl = list(g = globalenv()))
+  g <- res_child_of(nest_expand("jdvnest_gl", checked = FALSE), "g")
+  page <- res_children(node = g$id)$result
+  expect_length(page$children, 0)
+  expect_null(res_rpc("resources/open", list(node = g$id))$error)
+  self <- res_child_of(nest_expand("jdvnest_loop", checked = FALSE), "self")
+  expect_length(res_children(node = self$id)$result$children, 0)
+  # A path that goes on through the cycle is not one the listing gives out.
+  through <- .jdv_resource_child_id(
+    self$id,
+    list(type = "binding", name = "self"),
+    2
+  )
+  expect_identical(res_children(node = through)$error$code, "unavailable")
+})
+
+test_that("continuing a page whose parent is gone or changed kind is stale", {
+  skip_if_not(.jdv_track_supported())
+  res_session()
+  env <- new.env()
+  env$a <- 1
+  env$b <- 2
+  res_assign(jdvnest_gone = list(e = env))
+  page <- nest_expand("jdvnest_gone")
+  parent <- res_child_of(page, "e")$id
+  first <- res_children(node = parent, token = page$token, limit = 1)$result
+  assign("jdvnest_gone", list(), globalenv())
+  expect_identical(
+    res_children(
+      node = parent,
+      offset = first$next_offset,
+      token = first$token,
+      limit = 1
+    )$error$details$reason,
+    "stale"
+  )
+  # An environment replaced by an unnamed list of the same size.
+  assign("jdvnest_gone", list(e = env), globalenv())
+  page <- nest_expand("jdvnest_gone")
+  parent <- res_child_of(page, "e")$id
+  first <- res_children(node = parent, token = page$token, limit = 1)$result
+  assign("jdvnest_gone", list(e = list(1, 2)), globalenv())
+  expect_identical(
+    res_children(
+      node = parent,
+      offset = first$next_offset,
+      token = first$token,
+      limit = 1
+    )$error$details$reason,
+    "stale"
+  )
+})

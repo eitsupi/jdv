@@ -177,8 +177,10 @@
     type %in% .jdv_tree_atomic_types &&
       (isTRUE(info$is_array) || isTRUE(info$is_matrix))
   ) {
-    dims <- attr(x, "dim", exact = TRUE)
-    if (is.numeric(dims) && !is.object(dims) && length(dims) && !anyNA(dims)) {
+    # The checked dimensions, so that a classed, ALTREP or very long `dim`
+    # attribute is never passed to a function that could dispatch on it.
+    dims <- .jdv_resource_dim(x, info)
+    if (length(dims)) {
       shape <- paste(
         format(dims, scientific = FALSE, trim = TRUE),
         collapse = " \u00d7 "
@@ -316,11 +318,7 @@
       described <- tryCatch(
         {
           info <- .jdv_tree_info(read$value)
-          cycle <- any(vapply(
-            seen,
-            function(previous) .jdv_tree_same_reference(read$value, previous),
-            logical(1L)
-          ))
+          cycle <- .jdv_resource_seen(read$value, seen)
           out <- list(
             kind = .jdv_resource_kind(info),
             class = .jdv_tree_class(info),
@@ -431,6 +429,11 @@
       gone()
     }
     value <- read$value
+    # A value that refers back to its own path is listed but not expanded, so
+    # a path through it is not one the listing gives out.
+    if (.jdv_resource_seen(value, seen)) {
+      gone()
+    }
     seen[[length(seen) + 1L]] <- value
     info <- .jdv_tree_info(value)
     expected <- .jdv_resource_child_step(info)
@@ -467,14 +470,29 @@
       gone()
     }
   }
+  # The node itself can be opened, but its children are not listed when it
+  # refers back to its path or sits at the depth limit.
+  expandable <- read$status %in% c("value", "forced") &&
+    length(path$steps) < .jdv_tree_path_limit &&
+    !.jdv_resource_seen(read$value, seen)
   list(
     root = path$root,
     steps = path$steps,
     read = read,
     containers = containers,
     observations = observations,
-    seen = seen
+    seen = seen,
+    expandable = expandable
   )
+}
+
+# Whether `value` is the same reference as one of the values in `seen`.
+.jdv_resource_seen <- function(value, seen) {
+  any(vapply(
+    seen,
+    function(previous) .jdv_tree_same_reference(value, previous),
+    logical(1L)
+  ))
 }
 
 # The entry that a listing gives the resolved node, built again from its
@@ -621,6 +639,7 @@
     }
   )
   attr(page, "jdv_parent_names") <- resolved$observations
+  attr(page, "jdv_child_step") <- .jdv_resource_child_step(info)
   page
 }
 
@@ -662,12 +681,18 @@
   }
   node <- params[["node"]]
   if (!is.null(node)) {
-    resolved <- resolved %||% .jdv_resource_resolve(node)
+    resolved <- resolved %||%
+      if (is.null(record)) {
+        .jdv_resource_resolve(node)
+      } else {
+        .jdv_resource_resolve_checked(node)
+      }
     if (!is.null(record) && offset > 0) {
       .jdv_resource_validate_continuation(record, resolved, offset)
     }
-    if (!resolved$read$status %in% c("value", "forced")) {
-      # A node that cannot be read has no children, but it still exists.
+    if (!isTRUE(resolved$expandable)) {
+      # A node that cannot be read, that refers back to its path, or that sits
+      # at the depth limit has no children listed, but it still exists.
       return(list(
         node = node,
         offset = as.double(offset),
