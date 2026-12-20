@@ -1033,6 +1033,7 @@
     )
     open <- .jdv_json_encode(descriptor, .jdv_max_message_bytes())
   } else {
+    .jdv_object_validate(representations)
     facts <- .jdv_object_facts(x)
     encoded <- .jdv_object_encode(
       id,
@@ -1198,7 +1199,8 @@
     mode = mode,
     collation = collation,
     emit = FALSE,
-    reason = "child"
+    reason = "child",
+    source = source
   )
   child <- get(registered$id, envir = .jdv_state$entries, inherits = FALSE)
   committed <- FALSE

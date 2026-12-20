@@ -8,6 +8,14 @@
       "A view refresh is in progress; register or refresh after it completes."
     )
   }
+  # A printing method may call back into jdv; a view it opened would outlive
+  # a print that then fails.
+  if (isTRUE(.jdv_state$printing)) {
+    query_error(
+      "in_use",
+      "A value is being printed for a viewer; open views after it completes."
+    )
+  }
   invisible(NULL)
 }
 
