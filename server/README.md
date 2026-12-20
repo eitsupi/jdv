@@ -195,14 +195,26 @@ view list; closing one leaves the explorer unchanged. A node with `unavailable`
 shows that token and cannot be expanded or opened. `kind` selects a short
 symbol, and an unrecognized token is shown as `unknown`.
 
-`Refresh` fetches the root and every visible expanded node again from offset 0
-and keeps expansion and open views. A node that had several pages loaded is read
-again page by page until it covers what was loaded before and every expanded
-child has been found again (or the listing ends); the old listing stays on
-screen until then. Nodes under a collapsed parent are fetched again when they
-are next expanded. The browser tags each fetch with a local counter, unrelated
-to a view generation; a response from before a refresh or a collapse is
-discarded. When the session closes, the explorer and its requests are discarded.
+`Refresh` fetches the root again from offset 0, then every visible expanded
+node, each one after its parent's fresh listing is complete, and keeps expansion
+and open views. A node that had several pages loaded is read again page by page
+until it covers what was loaded before and every expanded child has been found
+again (or the listing ends); the old listing stays on screen until then. An
+expanded node that is gone or can no longer be expanded is not fetched. Nodes
+under a collapsed parent are fetched again when they are next expanded. The
+browser tags each fetch with a local counter, unrelated to a view generation; a
+response from before a refresh or a collapse is discarded. When the session
+closes, the explorer and its requests are discarded.
+
+When the session also declared `capabilities.resource_tokens`, every request of
+the explorer is checked. The root listing starts with `want_token: true`; a
+node's first page and an `Open` carry the token of the parent page that listed
+the node, and a next page carries the token of the page before it. This is why a
+refresh reads nodes top-down. A stale answer (`unavailable` with
+`details.reason` `stale`) starts one refresh from the root. A stale `Open` is
+not sent again: the explorer says that the listing changed and leaves the next
+`Open` to the user. A stale answer during the refresh that a stale answer
+started is shown on the node with a `Refresh` button instead of being retried.
 
 UI state (expansion, loaded pages, paging) is kept per path, the list of node
 ids from the root, so a node that the producer lists under two parents has

@@ -14,6 +14,16 @@
 // the parent's listing was fetched through its last page (`next_offset` null)
 // and the node did not appear in it. A listing that is only partly fetched
 // again never discards anything.
+//
+// When the session declared `resource_tokens`, every request is checked: the
+// root starts with `want_token`, a child's first page and an Open carry the
+// token of the parent page that listed the child, and a next page carries the
+// token of the page before it. A record keeps the token of each child it lists
+// and the token for its next page. A refresh then runs top-down: the root is
+// read again first, and an expanded node is read again only after its parent's
+// fresh listing has given it a fresh token. A stale answer starts one automatic
+// refresh from the root; a second stale answer during that refresh stops and
+// leaves the next step to the user.
 
 export const RESOURCE_PAGE_SIZE = 200;
 
@@ -66,14 +76,30 @@ function createNode(entry, path) {
     stale: false,
     loading: false,
     error: null,
+    errorStale: false,
     failedOffset: 0,
     generation: 0,
     requestId: null,
+    // Checked listings: the token of the page that listed each child, by id,
+    // and the token to send with the next page.
+    pageTokens: new Map(),
+    nextToken: null,
+    // Waiting for a refresh of the parent to give it a fresh listing.
+    awaiting: false,
   };
 }
 
-export function createExplorer() {
+/**
+ * Creates the explorer of one session. With `checked` (the session declared
+ * `resource_tokens`) every request carries a listing token.
+ */
+export function createExplorer(options = {}) {
   return {
+    checked: options.checked === true,
+    // Automatic recovery from a stale answer: "idle", "running" while the
+    // refresh it started is in flight, or "exhausted" when that refresh met
+    // another stale answer. It is idle again once nothing is in flight.
+    recovery: "idle",
     showHidden: false,
     root: createNode(null, []),
     nodes: new Map(),
@@ -106,6 +132,14 @@ export function nodeFor(explorer, path, entry = null) {
     explorer.nodes.set(key, node);
   } else if (entry) node.entry = entry;
   return node;
+}
+
+/** The record of the node that lists `node`, or null for the root. */
+function parentOf(explorer, node) {
+  if (node.path.length === 0) return null;
+  return node.path.length === 1
+    ? explorer.root
+    : explorer.nodes.get(pathKey(node.path.slice(0, -1))) ?? null;
 }
 
 /** The existing record of a child listed under `node`, if any. */
@@ -173,6 +207,19 @@ export function hasMore(node) {
  */
 export function startLoad(explorer, node, offset, options = {}) {
   if (explorer.closed) return null;
+  if (offset !== 0 && node.awaiting) return null;
+  let listingToken = null;
+  if (explorer.checked) {
+    listingToken = offset === 0
+      ? (node.path.length === 0
+        ? null
+        : parentOf(explorer, node)?.pageTokens.get(nodeIdOf(node)) ?? null)
+      : (node.sweep ? node.sweep.nextToken : node.nextToken);
+    // A checked listing never falls back to an unchecked request.
+    if (listingToken === null && !(offset === 0 && node.path.length === 0)) {
+      return { stale: true };
+    }
+  }
   let cancelId = null;
   if (offset === 0) {
     node.generation++;
@@ -181,8 +228,16 @@ export function startLoad(explorer, node, offset, options = {}) {
     // A sweep left behind by a failed first page is retried as a sweep: only
     // a failure keeps `node.sweep` set when a fetch starts at offset 0.
     node.sweep = (options.refresh || node.sweep) && node.loaded
-      ? { end: node.loadedEnd, children: [], seen: new Set(), nextOffset: 0 }
+      ? {
+        end: node.loadedEnd,
+        children: [],
+        seen: new Set(),
+        pageTokens: new Map(),
+        nextOffset: 0,
+        nextToken: null,
+      }
       : null;
+    node.awaiting = false;
   } else if (node.sweep) {
     if (node.loading || node.sweep.nextOffset !== offset) return null;
   } else if (node.loading || node.nextOffset !== offset) {
@@ -190,13 +245,39 @@ export function startLoad(explorer, node, offset, options = {}) {
   }
   node.loading = true;
   node.error = null;
+  node.errorStale = false;
   node.requestId = null;
   return {
     generation: node.generation,
     offset,
     cancelId,
     sweep: node.sweep !== null,
+    params: childrenParams(explorer, node, offset, listingToken),
   };
+}
+
+function childrenParams(explorer, node, offset, listingToken) {
+  const params = { node: nodeIdOf(node), offset, limit: RESOURCE_PAGE_SIZE };
+  if (explorer.checked) {
+    if (listingToken === null) params.want_token = true;
+    else params.token = listingToken;
+  }
+  return params;
+}
+
+/**
+ * The params of `resources/open` for a child listed under `parent`, or null
+ * when a checked listing has no token for it (the listing must be read again).
+ */
+export function openParams(explorer, parent, child) {
+  if (!explorer.checked) return { node: child.id };
+  const token = parent.pageTokens.get(child.id);
+  return typeof token === "string" ? { node: child.id, token } : null;
+}
+
+/** Whether a failed request was answered as stale. */
+export function isStale(error) {
+  return error?.code === "unavailable" && error?.details?.reason === "stale";
 }
 
 export function isCurrent(explorer, node, token) {
@@ -254,18 +335,25 @@ export function finishLoad(explorer, node, token, result) {
   ) {
     throw new Error("The producer returned an invalid resource children page.");
   }
+  const pageToken = explorer.checked ? result.token : null;
+  if (explorer.checked && typeof pageToken !== "string") {
+    throw new Error("The producer returned a checked page without a token.");
+  }
   const sweep = token.sweep && node.sweep ? node.sweep : null;
   let children = sweep ? sweep.children : node.children;
   let seen = sweep ? sweep.seen : node.seen;
+  let pageTokens = sweep ? sweep.pageTokens : node.pageTokens;
   if (!sweep && token.offset === 0) {
     children = [];
     seen = new Set();
+    pageTokens = new Map();
   }
   for (const entry of result.children) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     if (hasId(entry)) {
       if (seen.has(entry.id)) continue;
       seen.add(entry.id);
+      if (pageToken !== null) pageTokens.set(entry.id, pageToken);
       const path = childPath(node, entry.id);
       if (entry.has_children === true || explorer.nodes.has(pathKey(path))) {
         nodeFor(explorer, path, entry);
@@ -281,18 +369,22 @@ export function finishLoad(explorer, node, token, result) {
   node.loaded = true;
   node.loading = false;
   node.error = null;
+  node.errorStale = false;
   node.requestId = null;
   if (
     sweep && next !== null &&
     (next < sweep.end || expandedMissing(explorer, node, seen))
   ) {
     sweep.nextOffset = next;
-    return { applied: true, cancelIds: [], continueAt: next };
+    sweep.nextToken = pageToken;
+    return { applied: true, cancelIds: [], continueAt: next, follow: [] };
   }
   node.sweep = null;
   node.children = children;
   node.seen = seen;
+  node.pageTokens = pageTokens;
   node.nextOffset = next;
+  node.nextToken = next === null ? null : pageToken;
   node.loadedEnd = next ?? token.offset + result.children.length;
   const cancelIds = [];
   if (next === null) {
@@ -306,16 +398,79 @@ export function finishLoad(explorer, node, token, result) {
       }
     }
   }
-  return { applied: true, cancelIds, continueAt: null };
+  const follow = followRefresh(explorer, node);
+  settleRecovery(explorer);
+  return { applied: true, cancelIds, continueAt: null, follow };
 }
 
-/** Records a failed fetch unless a newer one has replaced it. */
-export function failLoad(explorer, node, token, message) {
+/**
+ * After a node's listing is complete, the expanded children that wait for a
+ * fresh listing (or were marked stale) and can still be expanded are returned
+ * to be read again; the others stop waiting and are read again only when they
+ * are next expanded.
+ */
+function followRefresh(explorer, node) {
+  const follow = [];
+  const listed = new Map();
+  for (const entry of node.children) {
+    if (hasId(entry)) listed.set(entry.id, entry);
+  }
+  for (const record of explorer.nodes.values()) {
+    if (!isChildPath(node.path, record.path)) continue;
+    const entry = listed.get(record.path[record.path.length - 1]);
+    if (
+      record.expanded && (record.awaiting || record.stale) && canExpand(entry)
+    ) {
+      record.awaiting = true;
+      follow.push(record);
+    } else if (record.awaiting) {
+      retireWaiting(explorer, record.path);
+    }
+  }
+  return follow;
+}
+
+/**
+ * Stops the wait of the record at a path and of everything below it; a record
+ * that was loaded is read again when it is next expanded.
+ */
+function retireWaiting(explorer, path) {
+  for (const record of explorer.nodes.values()) {
+    if (
+      record.awaiting && record.path.length >= path.length &&
+      path.every((id, index) => record.path[index] === id)
+    ) {
+      record.awaiting = false;
+      if (record.loaded) record.stale = true;
+    }
+  }
+}
+
+function settleRecovery(explorer) {
+  if (explorer.recovery !== "idle" && !isFetching(explorer)) {
+    explorer.recovery = "idle";
+  }
+}
+
+/**
+ * Records a failed fetch unless a newer one has replaced it. With `stale` the
+ * failure is a stale answer that is not recovered automatically, which a
+ * refresh rather than a retry of the same page can resolve.
+ */
+export function failLoad(explorer, node, token, message, options = {}) {
   if (!isCurrent(explorer, node, token)) return false;
   node.loading = false;
   node.requestId = null;
   node.error = message;
+  node.errorStale = options.stale === true;
   node.failedOffset = token.offset;
+  // The children that waited for this listing will not get it now.
+  for (const record of explorer.nodes.values()) {
+    if (record.awaiting && isChildPath(node.path, record.path)) {
+      retireWaiting(explorer, record.path);
+    }
+  }
+  settleRecovery(explorer);
   // A failure says nothing about change notices: `dirty` stays as it is, so a
   // notice that arrived while the sweep ran is not lost. After a failure the
   // caller checks whether a refresh is due, as after a completed fetch: a
@@ -355,8 +510,9 @@ export function expand(explorer, node) {
  * Collapses a node and retires any fetch in flight for it. Returns the id of
  * the request to cancel, or null.
  */
-export function collapse(node) {
+export function collapse(node, explorer = null) {
   node.expanded = false;
+  if (explorer) retireWaiting(explorer, node.path);
   if (node.sweep) {
     node.sweep = null;
     if (node.loaded) node.stale = true;
@@ -369,20 +525,20 @@ export function collapse(node) {
 }
 
 /**
- * Prepares a manual Refresh. The nodes the user can currently see (the root and
- * the expanded nodes reachable through expanded parents) are returned to be
- * fetched again as sweeps from offset 0. Every other node is marked stale so
- * it is fetched again when it is next expanded, and its fetch in flight is
- * retired.
+ * Prepares a refresh. Only the root is returned to be fetched again, as a
+ * sweep from offset 0. The expanded nodes the user can currently see (those
+ * reachable through expanded parents) wait for their parent's fresh listing:
+ * `finishLoad` returns them in `follow` once it is complete, so each one is
+ * read with a token from that listing. Every other loaded node is marked stale
+ * so it is fetched again when it is next expanded. Every fetch in flight below
+ * the root is retired.
  */
 export function refreshAll(explorer) {
   // The change notices received so far are covered by the fetches this starts;
   // one that arrives while they run sets the flag again.
   explorer.dirty = false;
-  const targets = [];
   const reached = new Set();
   const walk = (node) => {
-    targets.push(node);
     reached.add(node);
     for (const entry of node.children) {
       if (!hasId(entry)) continue;
@@ -393,21 +549,39 @@ export function refreshAll(explorer) {
   walk(explorer.root);
   const cancelIds = [];
   for (const node of explorer.nodes.values()) {
-    if (reached.has(node)) continue;
     if (node.requestId) cancelIds.push(node.requestId);
     node.requestId = null;
     node.generation++;
     node.loading = false;
     node.sweep = null;
-    if (node.loaded) node.stale = true;
+    node.awaiting = reached.has(node);
+    if (!node.awaiting && node.loaded) node.stale = true;
   }
-  return { targets, cancelIds };
+  return { targets: [explorer.root], cancelIds };
+}
+
+/**
+ * Starts the automatic refresh that answers a stale response. Returns true when
+ * it should start; false when the refresh started for an earlier stale answer
+ * is still in flight, so a listing that keeps changing is not read again and
+ * again: the caller reports the failure and leaves the next step to the user.
+ */
+export function beginStaleRecovery(explorer) {
+  if (explorer.closed) return false;
+  if (explorer.recovery === "idle") {
+    explorer.recovery = "running";
+    return true;
+  }
+  explorer.recovery = "exhausted";
+  return false;
 }
 
 /** Whether any record has a fetch in flight. */
 export function isFetching(explorer) {
   if (explorer.root.loading) return true;
-  for (const node of explorer.nodes.values()) if (node.loading) return true;
+  for (const node of explorer.nodes.values()) {
+    if (node.loading || node.awaiting) return true;
+  }
   return false;
 }
 
