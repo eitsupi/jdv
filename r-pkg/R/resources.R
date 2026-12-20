@@ -144,32 +144,46 @@
 # length(), dim(), names(), levels(), `[` and format() are (?InternalMethods).
 # A length is therefore the stored length of the object, which a user-defined
 # length() method may disagree with.
-.jdv_resource_summary <- function(x, info) {
+.jdv_resource_summary <- function(
+  x,
+  info,
+  shape = .jdv_source_listing_shape(x, info)
+) {
   label <- .jdv_tree_class_text(info)
   type <- info$type
   stored_length <- function() {
     paste0(" (", format(max(0, info$length), scientific = FALSE), ")")
   }
+  counted <- function(dims) {
+    paste0(
+      label,
+      " [",
+      paste(
+        ifelse(is.na(dims), "?", format(dims, scientific = FALSE, trim = TRUE)),
+        collapse = " \u00d7 "
+      ),
+      "]"
+    )
+  }
   text <- if (
     !length(info$class) && type %in% c("closure", "builtin", "special")
   ) {
     "function"
+  } else if (isTRUE(shape$foreign)) {
+    # A table of another package: its rows and columns when they are known
+    # without running it, its length for a column, or else its class.
+    if (!is.null(shape$dim)) {
+      counted(shape$dim)
+    } else if (!is.null(shape$length)) {
+      paste0(label, " (", format(shape$length, scientific = FALSE), ")")
+    } else {
+      label
+    }
   } else if (identical(type, "environment") || identical(type, "s4")) {
     label
   } else if ("data.frame" %in% info$class && identical(type, "list")) {
-    rows <- tryCatch(
-      .row_names_info(x, 2L),
-      error = function(error) NA_integer_
-    )
-    if (length(rows) == 1L && !is.na(rows)) {
-      paste0(
-        label,
-        " [",
-        format(abs(rows), scientific = FALSE),
-        " \u00d7 ",
-        format(info$length, scientific = FALSE),
-        "]"
-      )
+    if (!is.null(shape$dim)) {
+      counted(shape$dim)
     } else {
       paste0(label, stored_length())
     }
@@ -179,7 +193,7 @@
   ) {
     # The checked dimensions, so that a classed, ALTREP or very long `dim`
     # attribute is never passed to a function that could dispatch on it.
-    dims <- .jdv_resource_dim(x, info)
+    dims <- shape$dim %||% .jdv_source_stored_dim(x, info)
     if (length(dims)) {
       shape <- paste(
         format(dims, scientific = FALSE, trim = TRUE),
@@ -266,30 +280,6 @@
   )
 }
 
-# The stored dimensions of a value, or NULL. The `dim` attribute and the row
-# count of a data frame are read without calling dim() or nrow(), which a
-# class can override.
-.jdv_resource_dim <- function(x, info) {
-  if ("data.frame" %in% info$class && identical(info$type, "list")) {
-    rows <- tryCatch(.row_names_info(x, 2L), error = function(error) NA)
-    if (length(rows) == 1L && !is.na(rows)) {
-      return(as.double(c(abs(rows), info$length)))
-    }
-    return(NULL)
-  }
-  if (isTRUE(info$is_array)) {
-    dims <- attr(x, "dim", exact = TRUE)
-    if (is.integer(dims) && !is.object(dims)) {
-      # An ALTREP or very long `dim` is left out rather than read.
-      dims_info <- .jdv_tree_info(dims)
-      if (!isTRUE(dims_info$altrep) && dims_info$length <= 32 && !anyNA(dims)) {
-        return(as.double(dims))
-      }
-    }
-  }
-  NULL
-}
-
 # One child entry. `read` is the result of reading the node without
 # evaluating it (status and value); `depth` is the number of steps from the
 # global environment to the node; `seen` holds the values on the node's own
@@ -318,23 +308,29 @@
       described <- tryCatch(
         {
           info <- .jdv_tree_info(read$value)
+          shape <- .jdv_source_listing_shape(read$value, info)
           cycle <- .jdv_resource_seen(read$value, seen)
           out <- list(
-            kind = .jdv_resource_kind(info),
+            kind = shape$kind %||% .jdv_resource_kind(info),
             class = .jdv_tree_class(info),
             type = .jdv_tree_typeof(info),
-            summary = .jdv_resource_summary(read$value, info),
+            summary = .jdv_resource_summary(read$value, info, shape),
+            # The internals of a table of another package (an R6 or
+            # external pointer) are not listed; it is explored in its view.
             has_children = !cycle &&
+              !isTRUE(shape$foreign) &&
               .jdv_resource_has_children(read$value, info, depth)
           )
-          if (
+          if (!is.null(shape$length)) {
+            out$length <- shape$length
+          } else if (
             info$type %in%
               c(.jdv_tree_atomic_types, "list", "expression", "pairlist") &&
               info$length >= 0
           ) {
             out$length <- as.double(info$length)
           }
-          dims <- .jdv_resource_dim(read$value, info)
+          dims <- shape$dim %||% .jdv_source_stored_dim(read$value, info)
           if (!is.null(dims)) {
             out$dim <- .jdv_json_values(as.list(dims))
           }
@@ -429,9 +425,13 @@
       gone()
     }
     value <- read$value
-    # A value that refers back to its own path is listed but not expanded, so
-    # a path through it is not one the listing gives out.
-    if (.jdv_resource_seen(value, seen)) {
+    # A value that refers back to its own path, or a table of another
+    # package, is listed but not expanded, so a path through it is not one
+    # the listing gives out.
+    if (
+      .jdv_resource_seen(value, seen) ||
+        !is.null(.jdv_source_foreign(.jdv_tree_info(value)))
+    ) {
       gone()
     }
     seen[[length(seen) + 1L]] <- value
@@ -471,10 +471,12 @@
     }
   }
   # The node itself can be opened, but its children are not listed when it
-  # refers back to its path or sits at the depth limit.
+  # refers back to its path, sits at the depth limit, or is a table of another
+  # package, which is explored in its view.
   expandable <- read$status %in% c("value", "forced") &&
     length(path$steps) < .jdv_tree_path_limit &&
-    !.jdv_resource_seen(read$value, seen)
+    !.jdv_resource_seen(read$value, seen) &&
+    is.null(.jdv_source_foreign(.jdv_tree_info(read$value)))
   list(
     root = path$root,
     steps = path$steps,
