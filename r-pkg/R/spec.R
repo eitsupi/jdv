@@ -1129,29 +1129,29 @@
 #' alone: resolving the schema of a lazy frame may infer it from the rows of a
 #' file or wait on remote storage. The listing and the view opened from the same
 #' object may therefore differ without the object changing: a lazy frame lists
-#' no columns but opens with its columns, and a table whose rows the listing
-#' knows still opens as a sequential grid with `nrow: null`. A Polars series is
-#' a value with a length in the listing and opens as a table of one column. If a
-#' method fails or returns something other than counts, the size is omitted. The
-#' R extension fields `class` and `type` have the same meaning as in
-#' `object/children`. The R extension field `length` is the stored length of an
-#' atomic vector, list, expression, or pairlist, and `dim` is the stored `dim`
-#' attribute of an array, or the rows and columns of a data frame or of a table
-#' of another package as described above. Both are omitted when they cannot be
-#' read cheaply, for example a `dim` that is not a plain integer vector of at
-#' most 32 values. Except for those tables, neither calls [length()], [dim()],
-#' or [nrow()], so for any other class they describe the stored object, not the
-#' logical size that the class may report. `summary` is at most 1,000 code
-#' points and, apart from those tables, is built without calling any S3 or S4
-#' method defined for the value, because the root is listed without the user
-#' choosing individual objects: it never reads elements, calls [format()], or
-#' calls a generic such as [length()], [dim()], [names()], or `[`. It is the
-#' class (or type) name followed by the stored size: `data.frame [32 × 11]`
-#' (rows and columns), `matrix double [3 × 4]`, `double (100)`, `factor (150)`,
-#' `list (5)`, `function`, `environment` (no binding count), and the class name
-#' of an S4 object. A length is the stored length of the object, not the result
-#' of a user-defined [length()] method. The summary after a value is opened with
-#' `object/children` is unchanged.
+#' no columns but opens with its columns, and an Arrow `Table` or a Polars data
+#' frame, whose rows the listing knows, still opens as a sequential grid with
+#' `nrow: null`. A Polars series is a value with a length in the listing and
+#' opens as a table of one column. If a method fails or returns something other
+#' than counts, the size is omitted. The R extension fields `class` and `type`
+#' have the same meaning as in `object/children`. The R extension field `length`
+#' is the stored length of an atomic vector, list, expression, or pairlist, and
+#' `dim` is the stored `dim` attribute of an array, or the rows and columns of a
+#' data frame or of a table of another package as described above. Both are
+#' omitted when they cannot be read cheaply, for example a `dim` that is not a
+#' plain integer vector of at most 32 values. Except for those tables, neither
+#' calls [length()], [dim()], or [nrow()], so for any other class they describe
+#' the stored object, not the logical size that the class may report. `summary`
+#' is at most 1,000 code points and, apart from those tables, is built without
+#' calling any S3 or S4 method defined for the value, because the root is listed
+#' without the user choosing individual objects: it never reads elements, calls
+#' [format()], or calls a generic such as [length()], [dim()], [names()], or
+#' `[`. It is the class (or type) name followed by the stored size:
+#' `data.frame [32 × 11]` (rows and columns), `matrix double [3 × 4]`,
+#' `double (100)`, `factor (150)`, `list (5)`, `function`, `environment` (no
+#' binding count), and the class name of an S4 object. A length is the stored
+#' length of the object, not the result of a user-defined [length()] method. The
+#' summary after a value is opened with `object/children` is unchanged.
 #'
 #' A binding, at the root or in an environment below it, is read without
 #' evaluating it. Promises that have not been forced, active bindings, and

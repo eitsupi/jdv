@@ -121,18 +121,18 @@ test_that("unknown rows are null in dim and ? in the summary", {
   )
 })
 
-# Count calls of functions in a package namespace while `code` runs. A
-# condition raised inside a traced function is caught by the shape reader, so
-# the count lives outside it.
+# Count the calls of functions in a package namespace until the calling
+# test ends, one counter per function. A condition raised inside a traced
+# function would be caught by the listing, so the counts live outside it.
 shape_count_calls <- function(package, names) {
   counter <- new.env()
-  counter$n <- 0L
   for (name in names) {
+    assign(name, 0L, envir = counter)
     suppressMessages(trace(
       name,
       bquote(assign(
-        "n",
-        get("n", envir = .(counter)) + 1L,
+        .(name),
+        get(.(name), envir = .(counter)) + 1L,
         envir = .(counter)
       )),
       where = asNamespace(package),
@@ -150,57 +150,95 @@ shape_count_calls <- function(package, names) {
   counter
 }
 
-test_that("listing a CSV dataset never counts its rows", {
-  skip_if_not_installed("arrow")
-  dir <- withr::local_tempdir()
+shape_counts <- function(counter) {
+  unlist(mget(sort(ls(counter)), envir = counter))
+}
+
+shape_csv_dir <- function() {
+  dir <- withr::local_tempdir(.local_envir = parent.frame())
   utils::write.csv(
     data.frame(x = 1:50, y = letters[(0:49 %% 26) + 1]),
     file.path(dir, "part.csv"),
     row.names = FALSE
   )
+  dir
+}
+
+shape_polars_lazy <- c("$.polars_lazy_frame", "dim.polars_lazy_frame")
+
+shape_arrow_counting <- c(
+  "dim.Dataset",
+  "dataset___Scanner__CountRows",
+  "dataset___ScannerBuilder__Finish"
+)
+
+test_that("listing a CSV dataset never counts its rows", {
+  skip_if_not_installed("arrow")
+  dir <- shape_csv_dir()
+  counter <- shape_count_calls("arrow", shape_arrow_counting)
   dataset <- arrow::open_dataset(dir, format = "csv")
-  counter <- shape_count_calls(
-    "arrow",
-    c(
-      "dim.Dataset",
-      "dataset___Scanner__CountRows",
-      "dataset___ScannerBuilder__Finish"
-    )
-  )
-  # The traces reach this instance: counting its rows calls them.
-  expect_identical(dim(dataset), c(50L, 2L))
-  expect_gt(counter$n, 0L)
-  counter$n <- 0L
+  made <- shape_counts(counter)
   expect_identical(.jdv_source_listing_shape(dataset)$dim, c(NA, 2))
-  skip_if_not(.jdv_track_supported())
-  res_session()
-  res_assign(jdvres_csv_dataset = dataset)
-  entry <- res_by_label()[["jdvres_csv_dataset"]]
-  expect_identical(unlist(entry$dim), 2)
-  expect_true(is.null(entry$dim[[1L]]))
-  invisible(.jdv_resources_scan())
-  expect_identical(counter$n, 0L)
+  expect_identical(shape_counts(counter), made)
+  # The traces reach a dataset like this one: counting the rows of another
+  # instance goes through each of them.
+  control <- arrow::open_dataset(dir, format = "csv")
+  before <- shape_counts(counter)
+  expect_identical(dim(control), c(50L, 2L))
+  expect_true(all(shape_counts(counter) > before))
 })
 
 test_that("listing a Polars lazy frame never resolves its schema", {
   skip_if_not_installed("polars")
-  dir <- withr::local_tempdir()
-  path <- file.path(dir, "data.csv")
-  utils::write.csv(data.frame(x = 1:5), path, row.names = FALSE)
-  lazy <- suppressWarnings(polars::pl$scan_csv(path))
-  counter <- shape_count_calls("polars", "dim.polars_lazy_frame")
-  expect_identical(dim(lazy), c(NA_integer_, 1L))
-  expect_gt(counter$n, 0L)
-  counter$n <- 0L
-  expect_null(.jdv_source_listing_shape(lazy)$dim)
+  path <- file.path(shape_csv_dir(), "part.csv")
+  scan <- function() {
+    suppressWarnings(polars::pl$scan_csv(path))
+  }
+  # Polars copies its methods into a table when it loads, so a method such
+  # as collect_schema() is reached through `$`, and dim() through its own
+  # method; the listing must use neither.
+  counter <- shape_count_calls("polars", shape_polars_lazy)
+  lazy <- scan()
+  made <- shape_counts(counter)
+  shape <- .jdv_source_listing_shape(lazy)
+  expect_identical(shape$kind, "table")
+  expect_null(shape$dim)
+  expect_identical(shape_counts(counter), made)
+  # The traces reach a frame like this one.
+  control <- scan()
+  before <- shape_counts(counter)
+  invisible(dim(control))
+  invisible(control$collect_schema())
+  expect_true(all(shape_counts(counter) > before))
+})
+
+test_that("a subscribed rescan neither counts rows nor resolves schemas", {
   skip_if_not(.jdv_track_supported())
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("polars")
+  dir <- shape_csv_dir()
+  arrow_counter <- shape_count_calls("arrow", shape_arrow_counting)
+  polars_counter <- shape_count_calls("polars", shape_polars_lazy)
   res_session()
-  res_assign(jdvres_lazy_csv = suppressWarnings(polars::pl$scan_csv(path)))
-  entry <- res_by_label()[["jdvres_lazy_csv"]]
-  expect_identical(entry$kind, "table")
-  expect_null(entry$dim)
+  res_assign(
+    jdvres_csv_dataset = arrow::open_dataset(dir, format = "csv"),
+    jdvres_lazy_csv = suppressWarnings(polars::pl$scan_csv(file.path(
+      dir,
+      "part.csv"
+    )))
+  )
+  # Making the objects may already call the traced functions.
+  made_arrow <- shape_counts(arrow_counter)
+  made_polars <- shape_counts(polars_counter)
+  listed <- res_by_label()
+  expect_identical(unlist(listed[["jdvres_csv_dataset"]]$dim), 2)
+  expect_null(listed[["jdvres_lazy_csv"]]$dim)
+  # The comparison that runs after each top-level command while a host is
+  # subscribed describes every binding again.
   invisible(.jdv_resources_scan())
-  expect_identical(counter$n, 0L)
+  invisible(.jdv_resources_scan())
+  expect_identical(shape_counts(arrow_counter), made_arrow)
+  expect_identical(shape_counts(polars_counter), made_polars)
 })
 
 test_that("listing an Arrow reader does not consume it", {

@@ -149,12 +149,12 @@ jdv_source.default <- function(x, ...) {
     classes = c("Dataset", "arrow_dplyr_query"),
     also = c("FileSystemDataset", "InMemoryDataset", "UnionDataset"),
     kind = "table",
-    # Arrow fixes the schema when the object is made: open_dataset() discovers
-    # or infers it (for CSV from the first block of the files), and each dplyr
-    # verb records its result columns in `selected_columns`. names() returns
-    # names(x$schema) for a dataset and names(x$selected_columns) for a query,
-    # so the column count is stored; the cost of finding it was paid by the
-    # command that made the object.
+    # A dataset and a query already hold the schema they report: a dataset
+    # has the schema that open_dataset() discovered or was given, and each
+    # dplyr verb records its result columns in `selected_columns`. names()
+    # returns names(x$schema) for a dataset and names(x$selected_columns) for
+    # a query, so counting the columns reads only what was stored when the
+    # object was made.
     #
     # TODO: Use dim() once it no longer runs a scan or a query to count the
     # rows of a dataset or a query (https://github.com/apache/arrow/issues/55969).
@@ -176,15 +176,15 @@ jdv_source.default <- function(x, ...) {
   ),
   list(
     package = "polars",
-    # Unlike Arrow, Polars does not fix the schema of a LazyFrame when it is
-    # made: scan_csv() and the like return at once, and the schema is
-    # resolved the first time collect_schema() is called, which dim() does.
-    # That can infer the schema of a CSV file from its rows or wait on remote
-    # storage (0.7 seconds for a two-million-row CSV in a local test). Polars
-    # caches the result, but the first call would fall on the listing after
-    # the command that made the frame, whether or not the user ever opens it.
-    # So a lazy frame is described by class alone, without even its columns;
-    # its columns appear once it is opened.
+    # Unlike those Arrow objects, a LazyFrame may resolve its schema only when
+    # it is first asked for, with collect_schema(), which dim() calls. For a
+    # scan, that can infer the schema of a CSV file from its rows or wait on
+    # remote storage; in a local test with infer_schema_length = NULL on a
+    # two-million-row CSV it took 0.7 seconds, and a second call on the same
+    # frame took none. However the result is cached, a first call would fall
+    # on the listing after the command that made the frame, whether or not
+    # the user ever opens it. So a lazy frame is described by class alone,
+    # without even its columns; its columns appear once it is opened.
     classes = "polars_lazy_frame",
     kind = "table"
   ),
