@@ -26,9 +26,9 @@
   `x[[2]]`, which does not follow the variable.
 - The resource tree lists Arrow tables and record batches and Polars data
   frames as tables with their rows and columns from `dim()`, and Polars series
-  with their length. Arrow datasets, queries, and readers show their column
-  count from `names()` without running a scan or the query, and Polars lazy
-  frames show their columns from `dim()`. None of these is expanded into its
+  with their length. Arrow datasets and queries show their column count from
+  `names()` without running a scan or the query, and Arrow readers and Polars
+  lazy frames show their columns from `dim()`. None of these is expanded into its
   internals.
 
 # jdv 0.1.1

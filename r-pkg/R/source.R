@@ -90,21 +90,23 @@ jdv_source.default <- function(x, ...) {
 #
 # jdv_source() decides how an object opens once the user chose it, and the
 # grid it opens may then read the whole object. A listing such as the resource
-# tree describes every object without the user choosing any, so it may only
-# use what can be read in constant time without running a query or a method
-# that a class can override. .jdv_source_shape() is that description: it
-# reads stored attributes of base R objects, and for the classes of other
-# packages that jdv opens as grids it uses those packages' own accessors, only
-# when the package is already loaded. It never loads a package and never
-# dispatches on the class, so a user-defined method cannot run.
+# tree describes every object without the user choosing any, so it must not
+# run a query or read data. .jdv_source_shape() is that description: it reads
+# stored attributes of base R objects without dispatching, and for the
+# classes of other packages that jdv opens as grids it calls those packages'
+# public dim(), names() or length() methods, only when the package is already
+# loaded. Those methods read metadata or resolve a schema, which for a lazy
+# Polars frame over files may read file metadata. They are dispatched as
+# usual, so the first-class check below keeps out subclasses defined
+# elsewhere but cannot prove where a method comes from.
 
 # The tabular classes of other packages that jdv_source() opens as grids.
 # `classes` are the classes with a jdv_source() method and `also` are the
 # package's own subclasses of them. `shape` returns rows and columns, where
 # the rows may be NA when they are unknown without running the object, and
 # `length` returns the length of a column-like object. Both use only the
-# package's public methods for dim(), names() and length(), which read
-# metadata or a schema. An entry with neither is described by class alone.
+# package's public dim(), names() and length() methods. An entry with
+# neither is described by class alone.
 .jdv_source_foreign_tables <- list(
   list(
     package = "arrow",
@@ -114,13 +116,16 @@ jdv_source.default <- function(x, ...) {
   ),
   list(
     package = "arrow",
-    classes = c("Dataset", "arrow_dplyr_query", "RecordBatchReader"),
-    also = c(
-      "FileSystemDataset",
-      "InMemoryDataset",
-      "UnionDataset",
-      "RecordBatchStreamReader"
-    ),
+    # A reader reports NA rows and its schema's columns without reading.
+    classes = "RecordBatchReader",
+    also = "RecordBatchStreamReader",
+    kind = "table",
+    shape = function(x) dim(x)
+  ),
+  list(
+    package = "arrow",
+    classes = c("Dataset", "arrow_dplyr_query"),
+    also = c("FileSystemDataset", "InMemoryDataset", "UnionDataset"),
     kind = "table",
     # TODO: Use dim() once it no longer runs a scan or a query to count the
     # rows of a dataset or a query (https://github.com/apache/arrow/issues/55969).
@@ -137,7 +142,8 @@ jdv_source.default <- function(x, ...) {
     package = "polars",
     classes = c("polars_data_frame", "polars_lazy_frame"),
     kind = "table",
-    # A lazy frame reports NA rows: it resolves its schema but runs nothing.
+    # A lazy frame reports NA rows. It resolves its schema, which does not run
+    # the query but may read the metadata of the files it scans.
     shape = function(x) dim(x)
   ),
   list(
