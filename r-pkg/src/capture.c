@@ -197,6 +197,14 @@ SEXP C_jdv_capture_check(SEXP handle)
                             state->flushed);
 }
 
+/* Whether the connection still exists: once it is destroyed, its number may
+   belong to another connection. */
+SEXP C_jdv_capture_alive(SEXP handle)
+{
+    capture_state *state = capture_get(handle);
+    return Rf_ScalarLogical(state && state->con);
+}
+
 /* list(bytes, overflow, failed): a copy of what was kept. */
 SEXP C_jdv_capture_take(SEXP handle)
 {
@@ -245,6 +253,12 @@ SEXP C_jdv_capture_check(SEXP handle)
 {
     (void)handle;
     return capture_unavailable();
+}
+
+SEXP C_jdv_capture_alive(SEXP handle)
+{
+    (void)handle;
+    return Rf_ScalarLogical(0);
 }
 
 SEXP C_jdv_capture_take(SEXP handle)

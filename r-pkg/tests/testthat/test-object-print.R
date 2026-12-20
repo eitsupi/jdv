@@ -190,7 +190,59 @@ local({
       nchar(representation$data, type = "bytes"),
       .jdv_object_text_limit
     )
-    expect_true(startsWith(representation$data, paste0(strrep("x", 39), "\n")))
+    # Cut at a line break near the limit, not in the middle of a line.
+    expect_true(all(
+      strsplit(representation$data, "\n", fixed = TRUE)[[1L]] == strrep("x", 39)
+    ))
+  })
+
+  test_that("a failure before the capture starts leaves no print in progress", {
+    skip_unless_capture()
+    local_mocked_bindings(.jdv_capture_depths = function() stop("too early"))
+    error <- tryCatch(.jdv_capture_output(cat("x")), error = identity)
+    expect_match(conditionMessage(error), "too early")
+    expect_false(.jdv_state$printing)
+    local_mocked_bindings(
+      .jdv_capture_depths = function() {
+        c(output = sink.number(), messages = sink.number(type = "message"))
+      }
+    )
+    expect_identical(print_text(1)$data, "[1] 1\n")
+  })
+
+  test_that("messages sent to the capture go back to their connection", {
+    skip_unless_capture()
+    file <- tempfile()
+    connection <- file(file, "w")
+    on.exit(
+      {
+        while (sink.number(type = "message") != 2L) {
+          sink(type = "message")
+        }
+        close(connection)
+        unlink(file)
+      },
+      add = TRUE
+    )
+    sink(connection, type = "message")
+    representation <- print_text(printing(function() {
+      cat("out\n")
+      message("inside")
+    }))
+    expect_identical(representation$data, "out\n")
+    error <- tryCatch(
+      .jdv_object_print(
+        printing(function() sink(stdout(), type = "message")),
+        list(kind = "tree")
+      ),
+      error = identity
+    )
+    expect_s3_class(error, "jdv_error_producer_error")
+    expect_identical(sink.number(type = "message"), as.integer(connection))
+    message("after")
+    sink(type = "message")
+    flush(connection)
+    expect_identical(readLines(file), c("inside", "after"))
   })
 
   test_that("an empty output is an empty representation", {
@@ -464,6 +516,44 @@ local({
     expect_false(result$printing)
   })
 
+  test_that("a connection that took the capture's number is left alone", {
+    skip_on_cran()
+    skip_if_not_installed("callr")
+    result <- callr::r(
+      function(libpath) {
+        .libPaths(libpath)
+        namespace <- loadNamespace("jdv")
+        if (!exists(".jdv_capture_alive", envir = namespace)) {
+          return(NULL)
+        }
+        if (!namespace$.jdv_object_print_supported()) {
+          return(NULL)
+        }
+        file <- tempfile()
+        other <- NULL
+        error <- tryCatch(
+          namespace$.jdv_capture_output({
+            capture <- stdout()
+            sink()
+            close(capture)
+            other <- file(file, "w")
+          }),
+          error = identity
+        )
+        writeLines("still open", other)
+        close(other)
+        list(class = class(error), lines = readLines(file))
+      },
+      args = list(libpath = .libPaths()),
+      timeout = 60
+    )
+    if (is.null(result)) {
+      skip("An installed jdv package with print capture is required")
+    }
+    expect_true("jdv_error_producer_error" %in% result$class)
+    expect_identical(result$lines, "still open")
+  })
+
   test_that("printing is unsupported outside a UTF-8 locale", {
     skip_on_cran()
     skip_on_os("windows")
@@ -507,6 +597,10 @@ local({
       valid(metadata = list(language = "R", truncated = TRUE)),
       list(type = "acme.chart", media_type = "image/svg+xml", data = 1)
     )))
+    # Unknown metadata members are not taken for known ones.
+    expect_invisible(.jdv_object_validate(list(valid(
+      metadata = list(language_hint = 1, truncated_at = "x")
+    ))))
     # `valid()` with field `name` set to `value`, or removed when NULL.
     with <- function(name, value) {
       representation <- valid()
@@ -535,6 +629,18 @@ local({
       language = with("metadata", list(language = "r lang")),
       empty_language = with("metadata", list(language = "")),
       truncated = with("metadata", list(truncated = "yes")),
+      type_newline = with("type", "acme.x\n"),
+      media_newline = c(
+        with("media_type", "text/plain\n"),
+        # A valid plain text one, so that only the media type is wrong.
+        list(list(type = "acme.other", media_type = "text/plain", data = "y"))
+      ),
+      language_newline = with("metadata", list(language = "r\n")),
+      duplicate_field = list(c(valid(), list(data = "y"))),
+      duplicate_metadata = with(
+        "metadata",
+        list(truncated = TRUE, truncated = TRUE)
+      ),
       no_plain = list(list(
         type = "acme.chart",
         media_type = "image/png",

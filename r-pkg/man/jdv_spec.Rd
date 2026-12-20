@@ -1771,9 +1771,10 @@ the caller's output destination even on error or interruption. A change to
 the output destination that the producer detects makes the request fail
 with \code{producer_error}. Some changes cannot be detected, and the producer
 cannot recover output sent elsewhere or connections that the method closed.
-While the method runs, the producer neither prints another value nor opens
-a view, so a printing method that tries either fails. Output that is not
-valid UTF-8 is replaced by the description of the type.
+While a printing method runs, the producer rejects nested print requests
+and attempts to open a view. If the retained output is not valid UTF-8
+after removing an incomplete final character at the capture limit, the
+producer replaces it with a description of the value's type.
 
 The built-in representations are:\tabular{ll}{
    Value \tab Representation \cr

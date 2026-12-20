@@ -445,13 +445,33 @@
   }
 }
 
-# Send messages to connection `number` again, as they were before printing.
-.jdv_capture_restore_messages <- function(number) {
-  if (number == 2L) {
-    sink(type = "message")
-  } else {
-    sink(getConnection(number), type = "message")
+# The output diversion depth and the connection number messages go to.
+.jdv_capture_depths <- function() {
+  c(output = sink.number(), messages = sink.number(type = "message"))
+}
+
+# Send messages back to `original`, the connection they went to before
+# printing (NULL for standard error), if it is still the connection with that
+# number; a method may have closed it and opened another one that took its
+# number. Otherwise messages go to standard error.
+.jdv_capture_restore_messages <- function(number, original) {
+  current <- if (!is.null(original)) {
+    tryCatch(getConnection(number), error = function(error) NULL)
   }
+  if (
+    !is.null(current) &&
+      identical(attr(current, "conn_id"), attr(original, "conn_id"))
+  ) {
+    sink(current, type = "message")
+  } else {
+    sink(type = "message")
+  }
+}
+
+# Whether the capture connection still exists. After it is destroyed, its
+# number may belong to another connection, which must not be touched.
+.jdv_capture_alive <- function(capture) {
+  isTRUE(.Call(C_jdv_capture_alive, capture[[2L]]))
 }
 
 # Evaluate `expr` once with its output diverted to a new capture holding at
@@ -468,33 +488,52 @@
     )
   }
   .jdv_state$printing <- TRUE
-  depth <- sink.number()
-  messages <- sink.number(type = "message")
+  # Registered first so that it runs last, whatever fails before or after.
+  on.exit(.jdv_state$printing <- FALSE, add = TRUE)
   capture <- NULL
   installed <- FALSE
+  depths <- NULL
+  original_messages <- NULL
   on.exit(
     suspendInterrupts({
       # Each step is attempted even if an earlier one fails, and none of them
       # replaces the condition that is unwinding.
       if (installed) {
-        try(.jdv_capture_unwind(depth), silent = TRUE)
+        try(.jdv_capture_unwind(depths[["output"]]), silent = TRUE)
       }
       if (!is.null(capture)) {
-        # A method that sent messages to the capture leaves it in use, and R
-        # does not close a connection in use; send them back where they went.
-        if (
-          sink.number(type = "message") != messages &&
-            sink.number(type = "message") == as.integer(capture[[1L]])
-        ) {
-          try(.jdv_capture_restore_messages(messages), silent = TRUE)
+        if (.jdv_capture_alive(capture)) {
+          # A method that sent messages to the capture leaves it in use, and
+          # R does not close a connection in use.
+          try(
+            {
+              messages <- sink.number(type = "message")
+              if (
+                messages != depths[["messages"]] &&
+                  messages == as.integer(capture[[1L]])
+              ) {
+                .jdv_capture_restore_messages(
+                  depths[["messages"]],
+                  original_messages
+                )
+              }
+            },
+            silent = TRUE
+          )
+          if (.jdv_capture_alive(capture)) {
+            try(close(capture[[1L]]), silent = TRUE)
+          }
         }
-        try(close(capture[[1L]]), silent = TRUE)
         .Call(C_jdv_capture_release, capture[[2L]])
       }
-      .jdv_state$printing <- FALSE
     }),
-    add = TRUE
+    add = TRUE,
+    after = FALSE
   )
+  depths <- .jdv_capture_depths()
+  if (depths[["messages"]] != 2L) {
+    original_messages <- getConnection(depths[["messages"]])
+  }
   suspendInterrupts({
     capture <- .Call(C_jdv_capture_new, capacity)
     open(capture[[1L]], "w")
@@ -503,16 +542,18 @@
   })
   force(expr)
   intact <- suspendInterrupts({
-    # flush(stdout()) writes nothing and reaches only the active diversion.
-    .Call(C_jdv_capture_arm, capture[[2L]])
-    flush(stdout())
-    intact <- sink.number() == depth + 1L &&
-      sink.number(type = "message") == messages &&
-      isTRUE(.Call(C_jdv_capture_check, capture[[2L]]))
+    intact <- identical(.jdv_capture_depths(), depths + c(1L, 0L)) &&
+      .jdv_capture_alive(capture)
+    if (intact) {
+      # flush(stdout()) writes nothing and reaches only the active diversion.
+      .Call(C_jdv_capture_arm, capture[[2L]])
+      flush(stdout())
+      intact <- isTRUE(.Call(C_jdv_capture_check, capture[[2L]]))
+    }
     if (intact) {
       sink()
       installed <- FALSE
-      intact <- sink.number() == depth
+      intact <- identical(.jdv_capture_depths(), depths)
     }
     intact
   })
@@ -571,7 +612,13 @@
     )
   }
   captured <- tryCatch(
-    .jdv_capture_output(if (isS4(x)) methods::show(x) else print(x)),
+    # A few bytes beyond the text limit, so that output that overflows is
+    # still longer than the limit once an incomplete last character is
+    # removed, and is cut like other text: at a near line break.
+    .jdv_capture_output(
+      if (isS4(x)) methods::show(x) else print(x),
+      capacity = .jdv_object_text_limit + 4
+    ),
     # Any failure, including a jdv error raised inside the method, fails the
     # print; the capture's own errors already say why.
     error = function(error) {
@@ -606,7 +653,11 @@
   if (overflow && !nzchar(text)) {
     .jdv_object_too_large()
   }
-  list(.jdv_object_representation("jdv.text", text, truncated = overflow))
+  representation <- .jdv_object_truncate(
+    .jdv_object_representation("jdv.text", text, truncated = overflow),
+    .jdv_object_text_limit
+  )
+  list(representation)
 }
 
 # Representations -------------------------------------------------------------
@@ -638,6 +689,8 @@
   for (representation in representations) {
     if (
       !is.list(representation) ||
+        is.null(names(representation)) ||
+        anyDuplicated(names(representation)) ||
         !all(c("type", "media_type", "data") %in% names(representation)) ||
         !all(
           names(representation) %in% c("type", "media_type", "data", "metadata")
@@ -645,23 +698,23 @@
     ) {
       invalid("its fields are not type, media_type, data, and metadata")
     }
-    type <- representation$type
+    type <- representation[["type"]]
     component <- "[a-z0-9][a-z0-9_-]*"
     if (
-      !ascii(type, 1L, 128L, paste0("^", component, "(\\.", component, ")+$"))
+      !ascii(type, 1L, 128L, paste0("^", component, "(\\.", component, ")+\\z"))
     ) {
       invalid("its type is not valid")
     }
     if (startsWith(type, "jdv.") && !type %in% c("jdv.source", "jdv.text")) {
       invalid("its type is reserved")
     }
-    media_type <- representation$media_type
+    media_type <- representation[["media_type"]]
     token <- "[a-z0-9][a-z0-9!#$&^_.+-]*"
-    if (!ascii(media_type, 3L, 255L, paste0("^", token, "/", token, "$"))) {
+    if (!ascii(media_type, 3L, 255L, paste0("^", token, "/", token, "\\z"))) {
       invalid("its media type is not valid")
     }
     if (identical(media_type, "text/plain")) {
-      data <- representation$data
+      data <- representation[["data"]]
       if (
         !is.character(data) ||
           length(data) != 1L ||
@@ -675,26 +728,27 @@
       }
       plain <- TRUE
     }
-    metadata <- representation$metadata
+    metadata <- representation[["metadata"]]
     if (!is.null(metadata)) {
       if (
         !is.list(metadata) ||
+          length(metadata) && anyDuplicated(names(metadata)) ||
           length(metadata) &&
             (is.null(names(metadata)) || anyNA(names(metadata)))
       ) {
         invalid("its metadata is not an object")
       }
       if (
-        !is.null(metadata$language) &&
-          !ascii(metadata$language, 1L, 64L, "^[!-~]+$")
+        !is.null(metadata[["language"]]) &&
+          !ascii(metadata[["language"]], 1L, 64L, "^[!-~]+\\z")
       ) {
         invalid("its language is not valid")
       }
       if (
-        !is.null(metadata$truncated) &&
-          !(is.logical(metadata$truncated) &&
-            length(metadata$truncated) == 1L &&
-            !is.na(metadata$truncated))
+        !is.null(metadata[["truncated"]]) &&
+          !(is.logical(metadata[["truncated"]]) &&
+            length(metadata[["truncated"]]) == 1L &&
+            !is.na(metadata[["truncated"]]))
       ) {
         invalid("its truncated flag is not a Boolean")
       }
