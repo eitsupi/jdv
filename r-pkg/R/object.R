@@ -474,6 +474,11 @@
   sink(connection)
 }
 
+# Flush the active output diversion, which writes nothing.
+.jdv_capture_probe <- function() {
+  flush(stdout())
+}
+
 # Whether the capture connection still exists. After it is destroyed, its
 # number may belong to another connection, which must not be touched.
 .jdv_capture_alive <- function(capture) {
@@ -557,7 +562,7 @@
     if (intact) {
       # flush(stdout()) writes nothing and reaches only the active diversion.
       .Call(C_jdv_capture_arm, capture[[2L]])
-      flush(stdout())
+      .jdv_capture_probe()
       intact <- isTRUE(.Call(C_jdv_capture_check, capture[[2L]]))
     }
     if (intact) {

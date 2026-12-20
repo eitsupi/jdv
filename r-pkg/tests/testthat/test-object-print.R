@@ -244,6 +244,17 @@ local({
     expect_identical(print_text(1)$data, "[1] 1\n")
   })
 
+  test_that("the capture must receive the flush that confirms it", {
+    skip_unless_capture()
+    local_mocked_bindings(.jdv_capture_probe = function() NULL)
+    seen <- with_user_sinks(.jdv_capture_output(cat("x\n")))
+    expect_s3_class(seen$result, "jdv_error_producer_error")
+    expect_identical(seen$depth, 2L)
+    expect_identical(seen$outer, c("before", "after"))
+    expect_identical(seen$inner, c("before", "after"))
+    expect_false(.jdv_state$printing)
+  })
+
   test_that("messages sent to the capture go back to their connection", {
     skip_unless_capture()
     file <- tempfile()
