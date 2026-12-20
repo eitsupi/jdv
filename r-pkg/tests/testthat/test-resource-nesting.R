@@ -584,6 +584,7 @@ test_that("continuing a page whose parent became a cycle is stale", {
 })
 
 test_that("tables of other packages are listed by shape, not by internals", {
+  skip_if_not(.jdv_track_supported())
   skip_if_not_installed("arrow")
   skip_if_not_installed("polars")
   res_session()
