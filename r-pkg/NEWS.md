@@ -10,6 +10,13 @@
 - A `stream/next` page is no longer lost when the warnings raised while reading
   it do not fit in the response header. The warnings are replaced by a short
   note, and the page is returned. This also applies to the built-in viewer.
+- The resource tree can now check that a selection still matches the listing
+  it came from. A host that asks for a checked listing receives a token with
+  each page and passes it back to continue the listing or open an item; an
+  observed change makes the request fail as stale instead of opening a
+  different object. A host that controls evaluation can also expire all
+  checked listings after each evaluation. Hosts that do not ask for checked
+  listings receive the same responses as before.
 
 # jdv 0.1.1
 
