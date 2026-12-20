@@ -1754,7 +1754,10 @@ local({
       responded <- poll_until(function() {
         length(lifecycle_messages(host, 0L)) >= 3L
       })
-      eof <- poll_until(function() file.exists(paste0(host$result, ".eof")))
+      # Without the response the test has already failed; report it without
+      # waiting for the end of the connection as well.
+      eof <- responded &&
+        poll_until(function() file.exists(paste0(host$result, ".eof")))
       info <- paste0(
         "messages: ",
         paste(lifecycle_messages(host, 0L), collapse = ", "),
