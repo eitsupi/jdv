@@ -210,6 +210,40 @@ local({
     expect_identical(print_text(1)$data, "[1] 1\n")
   })
 
+  test_that("a failure while diverting the output leaves no diversion", {
+    skip_unless_capture()
+    before <- connections()
+    failures <- list(
+      before = function(connection) stop("cannot divert"),
+      opened = function(connection) {
+        open(connection, "w")
+        stop("cannot divert")
+      },
+      diverted = function(connection) {
+        open(connection, "w")
+        sink(connection)
+        stop("cannot divert")
+      }
+    )
+    for (name in names(failures)) {
+      local_mocked_bindings(.jdv_capture_divert = failures[[name]])
+      seen <- with_user_sinks(.jdv_capture_output(cat("x\n")))
+      expect_match(conditionMessage(seen$result), "cannot divert", info = name)
+      expect_identical(seen$depth, 2L, info = name)
+      expect_identical(seen$outer, c("before", "after"), info = name)
+      expect_identical(seen$inner, c("before", "after"), info = name)
+      expect_false(.jdv_state$printing)
+      expect_identical(connections(), before, info = name)
+    }
+    local_mocked_bindings(
+      .jdv_capture_divert = function(connection) {
+        open(connection, "w")
+        sink(connection)
+      }
+    )
+    expect_identical(print_text(1)$data, "[1] 1\n")
+  })
+
   test_that("messages sent to the capture go back to their connection", {
     skip_unless_capture()
     file <- tempfile()
@@ -706,7 +740,7 @@ local({
     }
   })
 
-  test_that("jdv_source() is called once for each open", {
+  test_that("jdv_register() calls jdv_source() once", {
     skip_if_not_installed("withr")
     calls <- 0L
     registerS3method(
@@ -732,8 +766,33 @@ local({
     )
     jdv_register(value)
     expect_identical(calls, 1L)
+  })
 
+  test_that("resources/open calls jdv_source() once", {
+    skip_if_not(.jdv_track_supported(), "Bindings are read safely on R 4.6.0+")
+    skip_if_not_installed("withr")
     calls <- 0L
+    registerS3method(
+      "jdv_source",
+      "jdv_test_counted",
+      function(x, ...) {
+        calls <<- calls + 1L
+        NextMethod()
+      },
+      envir = asNamespace("jdv")
+    )
+    withr::defer({
+      table <- get(".__S3MethodsTable__.", asNamespace("jdv"))
+      rm(list = "jdv_source.jdv_test_counted", envir = table)
+    })
+    jdv_disconnect()
+    withr::defer(jdv_disconnect())
+    jdv_session_start(host = list(view_kinds = c("grid", "tree", "object")))
+    jdv_notifications()
+    value <- structure(
+      data.frame(a = 1:3),
+      class = c("jdv_test_counted", "data.frame")
+    )
     res_assign(jdvres_counted = value)
     opened <- res_rpc("resources/open", list(node = "b:jdvres_counted"))
     expect_identical(opened$result$kind, "grid")

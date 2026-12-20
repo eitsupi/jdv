@@ -468,6 +468,12 @@
   }
 }
 
+# Open the capture connection and divert output to it.
+.jdv_capture_divert <- function(connection) {
+  open(connection, "w")
+  sink(connection)
+}
+
 # Whether the capture connection still exists. After it is destroyed, its
 # number may belong to another connection, which must not be touched.
 .jdv_capture_alive <- function(capture) {
@@ -536,9 +542,10 @@
   }
   suspendInterrupts({
     capture <- .Call(C_jdv_capture_new, capacity)
-    open(capture[[1L]], "w")
-    sink(capture[[1L]])
+    # Marked before diverting: the cleanup removes only diversions above the
+    # starting depth, so it is safe even if diverting failed part way.
     installed <- TRUE
+    .jdv_capture_divert(capture[[1L]])
   })
   force(expr)
   intact <- suspendInterrupts({
