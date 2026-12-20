@@ -516,6 +516,35 @@ local({
     expect_false(result$printing)
   })
 
+  test_that("messages go to standard error if their connection was replaced", {
+    first <- tempfile()
+    second <- tempfile()
+    connection <- file(first, "w")
+    number <- as.integer(connection)
+    close(connection)
+    replacement <- file(second, "w")
+    on.exit(
+      {
+        while (sink.number(type = "message") != 2L) {
+          sink(type = "message")
+        }
+        close(replacement)
+        unlink(c(first, second))
+      },
+      add = TRUE
+    )
+    skip_if_not(
+      as.integer(replacement) == number,
+      "The connection number was not reused"
+    )
+    .jdv_capture_restore_messages(number, connection)
+    expect_identical(sink.number(type = "message"), 2L)
+
+    sink(replacement, type = "message")
+    .jdv_capture_restore_messages(number, replacement)
+    expect_identical(sink.number(type = "message"), number)
+  })
+
   test_that("a connection that took the capture's number is left alone", {
     skip_on_cran()
     skip_if_not_installed("callr")

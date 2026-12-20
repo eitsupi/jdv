@@ -542,8 +542,11 @@
   })
   force(expr)
   intact <- suspendInterrupts({
+    # stdout() is the number of the active diversion; a number alone does not
+    # identify a connection, so the flush below confirms it.
     intact <- identical(.jdv_capture_depths(), depths + c(1L, 0L)) &&
-      .jdv_capture_alive(capture)
+      .jdv_capture_alive(capture) &&
+      as.integer(stdout()) == as.integer(capture[[1L]])
     if (intact) {
       # flush(stdout()) writes nothing and reaches only the active diversion.
       .Call(C_jdv_capture_arm, capture[[2L]])
