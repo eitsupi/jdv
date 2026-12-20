@@ -270,6 +270,41 @@ Deno.test({
         );
         const printedView = await evaluate(page, shown);
         assertEquals([printedView.type, printedView.language], ["Text", null]);
+        // Reconnect to the same session and open the cached snapshot.
+        // The next explicit print also checks the counter in R.
+        await page.goto(server.url, { waitUntil: "load" });
+        await waitFor(
+          page,
+          () =>
+            Array.from(document.querySelectorAll("#resources .resource-label"))
+              .some((label) => label.textContent === "e2e_target"),
+        );
+        await clickButton(
+          page,
+          "Open object",
+          "#tables article",
+          0,
+          "e2e_target",
+        );
+        await waitFor(
+          page,
+          () =>
+            document.querySelector("#object-content")?.textContent ===
+              "print call 1 \n",
+        );
+        await clickButton(
+          page,
+          "Print (runs code)",
+          "#resources .resource-row",
+          0,
+          "e2e_target",
+        );
+        await waitFor(
+          page,
+          () =>
+            document.querySelector("#object-content")?.textContent ===
+              "print call 2 \n",
+        );
         // The default Open of a function shows its source, and the tree
         // display its structure.
         await clickButton(

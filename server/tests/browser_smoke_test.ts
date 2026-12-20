@@ -232,6 +232,13 @@ Deno.test({
           "Tree labels, classes, and summaries should render as text.",
         );
         assertEquals(await count(page, "#tree-child-list img"), 0);
+        assertEquals(
+          await count(
+            page,
+            '#tree-child-list [data-action="open-child-display"]',
+          ),
+          0,
+        );
         await click(page, '#tree-child-list [data-action="open-child"]', 1);
         await waitFor(page, () => {
           const document = (globalThis as unknown as {
@@ -2289,6 +2296,7 @@ async function respondToR(
       continue;
     }
     if (request.method === "object/open") {
+      assertEquals(Object.hasOwn(params, "display"), false);
       const path = params.path as Array<Record<string, unknown>>;
       const reply = async (result: Record<string, unknown>) => {
         await writeFrame(connection, { method: "view/open", params: result });
