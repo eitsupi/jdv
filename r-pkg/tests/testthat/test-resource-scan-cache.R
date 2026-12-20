@@ -231,7 +231,9 @@ test_that("methods that keep changing bindings drop the cache", {
   .jdv_state$res_cache <- NULL
   withr::defer(.jdv_state$res_cache <- NULL)
   scan_cache_run(c(
-    "for (i in 2:6) assign(paste0('jdvres_t', i), 1L, envir = globalenv())",
+    "local(for (i in 2:6) {",
+    "  assign(paste0('jdvres_t', i), 1L, envir = globalenv())",
+    "})",
     "jdvres_t1 <- structure(list(n = 1L), class = 'Table')",
     "dim.Table <- function(x) c(1L, 1L)"
   ))
@@ -258,4 +260,32 @@ test_that("methods that keep changing bindings drop the cache", {
   # The next scan describes everything again and agrees with a full one.
   scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
   scan_cache_check()
+})
+
+test_that("the cache holds display metadata only and ends with the session", {
+  res_session()
+  res_assign(jdvres_big = seq_len(1e5) + 0)
+  expect_identical(
+    res_rpc("resources/subscribe", list(enabled = TRUE))$result$enabled,
+    TRUE
+  )
+  cache <- .jdv_state$res_cache
+  expect_false(is.null(cache))
+  at <- match("jdvres_big", cache$names)
+  entry <- cache$entries[[at]]
+  expect_identical(entry, .jdv_resource_child("jdvres_big"))
+  if (.jdv_track_supported()) {
+    expect_identical(entry$summary, "double (100000)")
+  } else {
+    expect_identical(entry$unavailable, "opaque_binding")
+  }
+  # The cache keeps the entry and numbers, nothing as large as the value.
+  expect_lt(as.numeric(utils::object.size(entry)), 1e4)
+  expect_setequal(names(cache), c("names", "entries", "code", "a", "b", "c"))
+  for (field in c("names", "code", "a", "b", "c")) {
+    expect_true(is.atomic(cache[[field]]))
+    expect_length(cache[[field]], length(cache$entries))
+  }
+  jdv_disconnect()
+  expect_null(.jdv_state$res_cache)
 })
