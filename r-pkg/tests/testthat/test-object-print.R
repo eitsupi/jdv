@@ -537,10 +537,12 @@ local({
       as.integer(replacement) == number,
       "The connection number was not reused"
     )
+    # Each call starts from the other destination, so that a call that does
+    # nothing fails.
+    sink(replacement, type = "message")
     .jdv_capture_restore_messages(number, connection)
     expect_identical(sink.number(type = "message"), 2L)
 
-    sink(replacement, type = "message")
     .jdv_capture_restore_messages(number, replacement)
     expect_identical(sink.number(type = "message"), number)
   })
