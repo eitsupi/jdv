@@ -2126,26 +2126,37 @@ local({
   })
 
   test_that("an implicit connection takes the discovery declaration", {
-    host <- lifecycle_host()
-    on.exit(host$cleanup(), add = TRUE)
-    expect_true(host$wait_ready())
-    discovery_file <- tempfile("jdv-discovery-", fileext = ".json")
-    on.exit(unlink(discovery_file), add = TRUE)
-    writeLines(
-      sprintf(
-        '{"socketPath":"%s","host":{"view_kinds":["grid","tree","object"]}}',
-        host$socket
-      ),
-      discovery_file
-    )
-    old_options <- options(
-      jdv.address = NULL,
-      jdv.discovery_path = discovery_file
-    )
-    on.exit(options(old_options), add = TRUE)
+    # Restored last, after each host's cleanup has restored its own address.
+    original <- options(c("jdv.address", "jdv.discovery_path"))
     old_env <- Sys.getenv("JDV_ADDRESS", unset = NA_character_)
+    discovery_file <- tempfile("jdv-discovery-", fileext = ".json")
+    on.exit(
+      {
+        options(original)
+        if (!is.na(old_env)) {
+          Sys.setenv(JDV_ADDRESS = old_env)
+        }
+        unlink(discovery_file)
+      },
+      add = TRUE
+    )
     Sys.unsetenv("JDV_ADDRESS")
-    on.exit(if (!is.na(old_env)) Sys.setenv(JDV_ADDRESS = old_env), add = TRUE)
+    use_discovery <- function(socket, kinds) {
+      writeLines(
+        sprintf(
+          '{"socketPath":"%s","host":{"view_kinds":[%s]}}',
+          socket,
+          paste0('"', kinds, '"', collapse = ",")
+        ),
+        discovery_file
+      )
+      options(jdv.address = NULL, jdv.discovery_path = discovery_file)
+    }
+
+    host <- lifecycle_host()
+    on.exit(host$cleanup(), add = TRUE, after = FALSE)
+    expect_true(host$wait_ready())
+    use_discovery(host$socket, c("grid", "tree", "object"))
     id <- jdv_view(mtcars, title = "host-discovery")
     expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
     expect_identical(
@@ -2166,9 +2177,18 @@ local({
     expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
     jdv_disconnect()
     expect_null(.jdv_session_view_kinds())
-    # A new implicit connection reads the declaration again.
+    expect_null(.jdv_state$session_declared_view_kinds)
+
+    # A new implicit connection reads the discovery file again. The mock host
+    # accepts one connection, so the next one goes to a new host.
+    host2 <- lifecycle_host()
+    on.exit(host2$cleanup(), add = TRUE, after = FALSE)
+    expect_true(host2$wait_ready())
+    use_discovery(host2$socket, c("grid", "tree"))
     id <- jdv_view(mtcars, title = "host-discovery")
+    expect_identical(.jdv_state$session_declared_view_kinds, c("grid", "tree"))
     expect_identical(.jdv_session_view_kinds(), c("grid", "tree"))
+    expect_identical(lifecycle_messages(host2, 2L), c("hello", "view/open"))
     jdv_close(id)
     expect_true(poll_until(function() !jdv_connection()$connected))
     expect_null(.jdv_session_view_kinds())
