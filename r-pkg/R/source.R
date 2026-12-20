@@ -200,13 +200,16 @@ jdv_source.default <- function(x, ...) {
     }
   }
   for (entry in .jdv_source_foreign_tables) {
-    # Only the package's own classes, not a subclass, which could override
-    # the accessors used below.
-    if (
-      !length(info$class) ||
-        !info$class[[1L]] %in% entry$classes ||
-        !isNamespaceLoaded(entry$package)
-    ) {
+    # An entry whose accessor is called matches only the package's own class,
+    # not a subclass, which could override the accessor. A lazy entry calls
+    # nothing, so it also matches subclasses such as FileSystemDataset.
+    calls <- !is.null(entry$shape) || !is.null(entry$length)
+    matched <- if (calls) {
+      length(info$class) && info$class[[1L]] %in% entry$classes
+    } else {
+      any(entry$classes %in% info$class)
+    }
+    if (!matched || !isNamespaceLoaded(entry$package)) {
       next
     }
     dims <- if (!is.null(entry$shape)) {

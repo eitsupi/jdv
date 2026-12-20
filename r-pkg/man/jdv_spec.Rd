@@ -1070,8 +1070,9 @@ The kind is decided from the type and the class attribute alone. No
 that finally opens is known only from its \code{view/open} descriptor.
 
 The tables of other packages that \code{jdv_source()} opens as grids are
-recognized by their exact first class, never by inheritance, and only while
-their package is already loaded: Arrow \code{Table}, \code{RecordBatch}, \code{Dataset},
+recognized only while their package is already loaded, and by their exact
+first class when an accessor of the package is called for them (a subclass
+could override it): Arrow \code{Table}, \code{RecordBatch}, \code{Dataset},
 \code{RecordBatchReader}, and \code{arrow_dplyr_query}, nanoarrow
 \code{nanoarrow_array_stream}, and Polars \code{polars_data_frame},
 \code{polars_lazy_frame}, and \code{polars_series}. They are listed with

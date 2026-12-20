@@ -60,3 +60,15 @@ test_that("every table of another package opens as a grid", {
     }
   }
 })
+
+test_that("subclasses of lazy Arrow classes are tables without a shape", {
+  skip_if_not_installed("arrow")
+  dir <- withr::local_tempdir()
+  arrow::write_dataset(data.frame(x = 1:3), dir)
+  dataset <- arrow::open_dataset(dir)
+  expect_identical(class(dataset)[[1L]], "FileSystemDataset")
+  shape <- .jdv_source_shape(dataset)
+  expect_identical(shape$kind, "table")
+  expect_null(shape$dim)
+  expect_true(shape$foreign)
+})

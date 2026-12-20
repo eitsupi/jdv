@@ -1102,8 +1102,9 @@
 #' that finally opens is known only from its `view/open` descriptor.
 #'
 #' The tables of other packages that `jdv_source()` opens as grids are
-#' recognized by their exact first class, never by inheritance, and only while
-#' their package is already loaded: Arrow `Table`, `RecordBatch`, `Dataset`,
+#' recognized only while their package is already loaded, and by their exact
+#' first class when an accessor of the package is called for them (a subclass
+#' could override it): Arrow `Table`, `RecordBatch`, `Dataset`,
 #' `RecordBatchReader`, and `arrow_dplyr_query`, nanoarrow
 #' `nanoarrow_array_stream`, and Polars `polars_data_frame`,
 #' `polars_lazy_frame`, and `polars_series`. They are listed with
