@@ -182,6 +182,7 @@ test_that("the cached scan always equals describing every binding", {
     "jdvres_list <- list()",
     "jdvres_list <- expression(a, b)",
     "jdvres_list <- function(x) x",
+    "jdvres_list <- structure(function(x) x, class = 'function')",
     "jdvres_list <- function(x, y = 2) x",
     "class(jdvres_list) <- 'myclass'",
     "jdvres_list <- function(z) z",
@@ -209,6 +210,38 @@ test_that("the cached scan always equals describing every binding", {
     # A second scan is served from the cache and stays equal.
     scan_cache_check()
   }
+})
+
+test_that("only plain functions can reuse metadata and skip the second pass", {
+  skip_if_not(.jdv_track_supported())
+  res_assign(jdvres_fun = function(x) x)
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  fingerprint <- .jdv_resources_fingerprint
+  passes <- 0L
+  local_mocked_bindings(
+    .jdv_resources_scan_names = function() "jdvres_fun",
+    .jdv_resources_fingerprint = function(names) {
+      passes <<- passes + 1L
+      fingerprint(names)
+    }
+  )
+  scan_cache_check()
+  expect_true(.jdv_state$res_cache$plain_function)
+  expect_identical(passes, 1L)
+  assign(
+    "jdvres_fun",
+    structure(function(x) x, class = "function"),
+    globalenv()
+  )
+  scan_cache_check()
+  expect_false(.jdv_state$res_cache$plain_function)
+  assign("jdvres_fun", function(y) y, globalenv())
+  scan_cache_check()
+  expect_true(.jdv_state$res_cache$plain_function)
+  passes <- 0L
+  scan_cache_check()
+  expect_identical(passes, 1L)
 })
 
 test_that("a binding changed while the scan runs is not cached wrongly", {
@@ -341,8 +374,11 @@ test_that("the cache holds display metadata only and ends with the session", {
   }
   # The cache keeps the entry and numbers, nothing as large as the value.
   expect_lt(as.numeric(utils::object.size(entry)), 1e4)
-  expect_setequal(names(cache), c("names", "entries", "code", "a", "b"))
-  for (field in c("names", "code", "a", "b")) {
+  expect_setequal(
+    names(cache),
+    c("names", "entries", "plain_function", "code", "a", "b")
+  )
+  for (field in c("names", "plain_function", "code", "a", "b")) {
     expect_true(is.atomic(cache[[field]]))
     expect_length(cache[[field]], length(cache$entries))
   }

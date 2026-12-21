@@ -928,18 +928,13 @@
 
 .jdv_resource_changed_message <- '{"method":"resources/changed","params":{}}'
 
-# For a plain function of the same type only the signature can change.
-# Recompute it on every scan, without keeping the function or its formals.
-# Other entries, including unavailable bindings, need a full description.
-.jdv_resource_same_function_metadata <- function(prior, x) {
-  !is.object(x) &&
+# The displayed class cannot distinguish an explicit "function" class from
+# an implicit one. Record eligibility from the same read as the entry.
+.jdv_resource_plain_function <- function(x) {
+  is.function(x) &&
+    !is.object(x) &&
     !isS4(x) &&
-    is.null(attr(x, "dim", exact = TRUE)) &&
-    identical(prior$type, typeof(x)) &&
-    identical(prior$kind, "function") &&
-    identical(unclass(prior$class), list("function")) &&
-    is.null(prior$dim) &&
-    isTRUE(prior$viewable)
+    is.null(attr(x, "dim", exact = TRUE))
 }
 
 # The display metadata of every binding of the global environment, in a fixed
@@ -980,11 +975,19 @@
   code <- prints$code
   a <- prints$a
   b <- prints$b
+  plain_function <- logical(length(names))
   describe <- function(i) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
-    if (is.function(read$value) && !is.null(cache) && !is.na(at[[i]])) {
+    plain <- .jdv_resource_plain_function(read$value)
+    if (
+      plain &&
+        !is.null(cache) &&
+        !is.na(at[[i]]) &&
+        cache$plain_function[[at[[i]]]]
+    ) {
       prior <- cache$entries[[at[[i]]]]
-      if (.jdv_resource_same_function_metadata(prior, read$value)) {
+      if (identical(prior$type, typeof(read$value))) {
+        plain_function[[i]] <<- TRUE
         prior$summary <- .jdv_resource_signature(read$value)
         entries[[i]] <<- prior
         code[[i]] <<- 0L
@@ -992,6 +995,7 @@
       }
     }
     entries[[i]] <<- .jdv_resource_child(names[[i]], read)
+    plain_function[[i]] <<- plain && isTRUE(entries[[i]]$viewable)
     taken <- .jdv_resources_fingerprint_read(names[[i]], read)
     code[[i]] <<- taken$code
     a[[i]] <<- taken$a
@@ -1008,7 +1012,8 @@
   # changing bindings end the checks after a few passes: the cache is then
   # dropped and every binding is described again without it, as a scan without
   # the cache would.
-  ran_method <- any(code[!reuse] == 0L)
+  # Plain functions need a fresh signature but cannot run a table method.
+  ran_method <- any(!reuse & code == 0L & !plain_function)
   passes <- 0L
   while (ran_method && passes < .jdv_resources_scan_passes) {
     passes <- passes + 1L
@@ -1022,7 +1027,7 @@
     for (i in stale) {
       describe(i)
     }
-    ran_method <- any(code[stale] == 0L)
+    ran_method <- any(code[stale] == 0L & !plain_function[stale])
   }
   if (ran_method) {
     .jdv_state$res_cache <- NULL
@@ -1031,6 +1036,7 @@
   .jdv_state$res_cache <- list(
     names = names,
     entries = entries,
+    plain_function = plain_function,
     code = code,
     a = a,
     b = b
