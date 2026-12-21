@@ -383,6 +383,9 @@ test_that("an entry that calls a method names the generic it calls", {
 
 test_that("a plain function bound in the global environment is not called", {
   skip_if_not_installed("arrow")
+  if (exists("dim.Table", envir = globalenv(), inherits = FALSE)) {
+    skip("The global environment already binds dim.Table")
+  }
   table <- arrow::arrow_table(x = 1:3)
   called <- 0L
   assign(
