@@ -61,7 +61,6 @@ test_that("only bindings described by stored facts get a fingerprint", {
       c(
         "jdvres_int",
         "jdvres_list",
-        "jdvres_fun",
         "jdvres_df",
         "jdvres_null",
         "jdvres_promise",
@@ -73,7 +72,16 @@ test_that("only bindings described by stored facts get a fingerprint", {
       0L
   ))
   expect_true(all(
-    codes[c("jdvres_factor", "jdvres_matrix", "jdvres_env", "jdvres_tbl")] == 0L
+    codes[
+      c(
+        "jdvres_fun",
+        "jdvres_factor",
+        "jdvres_matrix",
+        "jdvres_env",
+        "jdvres_tbl"
+      )
+    ] ==
+      0L
   ))
   expect_false(codes[["jdvres_int"]] == codes[["jdvres_forced"]])
   expect_identical(prints$a[[1L]], 3)

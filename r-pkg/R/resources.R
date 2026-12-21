@@ -139,8 +139,45 @@
   }
 }
 
-# The one-line summary of a listed value, built from `info` and the stored
-# `dim` and `row.names` attributes alone. It reads no element and calls no
+# Deparse a function expression with a dummy body so that neither the body
+# nor source references of the listed function are inspected. Check defaults
+# before deparsing, with smaller budgets than for an explicitly opened view.
+.jdv_resource_signature <- function(x) {
+  tryCatch(
+    {
+      if (is.primitive(x)) {
+        x <- args(x)
+        if (is.null(x)) {
+          return("function")
+        }
+      }
+      signature <- call("function", formals(x), NULL)
+      if (
+        !identical(
+          .Call(C_jdv_object_scan, signature, c(1024, 64, 32768)),
+          "ok"
+        )
+      ) {
+        return("function")
+      }
+      lines <- deparse(
+        signature,
+        width.cutoff = 500L,
+        backtick = TRUE,
+        control = "keepInteger",
+        nlines = 32L
+      )
+      text <- paste(trimws(lines), collapse = " ")
+      text <- sub("^function *", "function ", text)
+      sub(" NULL$", "", text)
+    },
+    error = function(e) "function",
+    warning = function(w) "function"
+  )
+}
+
+# The one-line summary uses stored metadata and, for plain functions, the
+# signature. It reads no vector element of the listed value and calls no
 # function that can dispatch on the class of the value: attr(),
 # .row_names_info() and the C reader behind `info` are not generic, whereas
 # length(), dim(), names(), levels(), `[` and format() are (?InternalMethods).
@@ -170,7 +207,7 @@
   text <- if (
     !length(info$class) && type %in% c("closure", "builtin", "special")
   ) {
-    "function"
+    .jdv_resource_signature(x)
   } else if (isTRUE(shape$foreign)) {
     # A table of another package: its rows and columns when they are known
     # without running it, its length for a column, or else its class.
@@ -887,7 +924,7 @@
 # for a plain data frame its column and row counts. An entry is reused only when the binding has the same name and a
 # nonzero fingerprint equal to the one taken from the read the entry was built
 # from; every other binding, such as an object with a class or `dim`, an S4
-# object, an environment or a table of another package, is described again
+# object, a function, an environment or a foreign table, is described again
 # each time. The result is therefore the list that describing every binding
 # would give. Only the entries and the names and numbers of the fingerprints
 # are kept, never a value.

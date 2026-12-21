@@ -8,6 +8,8 @@
   without evaluating anything or calling a method of the value. Other values open as before, and so does everything for hosts
   that have not declared object views. An object view is a snapshot: it does
   not follow the variable it was opened from.
+- Resource tree summaries show function arguments and defaults when available,
+  so users can identify functions without opening them (#27).
 - A host can now declare which view kinds it displays before a session
   starts, so that jdv sends a new view kind only to hosts that display it.
   `jdv_connect()` gains a `host` argument for an explicit address, the new
