@@ -551,6 +551,20 @@ test_that("resource opens can opt out of tracking at registration", {
   assign("jdvres_df", mtcars[1:3, ], envir = globalenv())
   .jdv_track_poll()
   expect_length(jdv_notifications(), 0L)
+
+  # Refresh still uses the original value. There is no tracking to resume.
+  refreshed <- refresh_json(opened$result$view, opened$result$generation)
+  expect_null(refreshed$error)
+  current <- .jdv_json_parse(jdv_notifications()[[1L]])$params
+  expect_identical(current$view, opened$result$view)
+  expect_equal(current$nrow, nrow(mtcars))
+  expect_false(current$capabilities$track)
+  expect_null(current$tracking)
+  resumed <- res_rpc(
+    "view/track",
+    list(view = current$view, generation = current$generation, enabled = TRUE)
+  )
+  expect_identical(resumed$error$code, "unsupported")
 })
 
 test_that(

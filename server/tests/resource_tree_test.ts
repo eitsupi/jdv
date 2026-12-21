@@ -1199,6 +1199,7 @@ Deno.test("hello validates resource extensions", async () => {
       { resources: false, resource_changes: true },
       { resources: true, resource_open_track: 1 },
       { resource_open_track: true },
+      { resources: false, resource_open_track: true },
     ]
   ) {
     const hub = new Hub();
@@ -1917,11 +1918,11 @@ Deno.test("checked resource requests fail closed and preserve stale details", as
         f.hub.handleBrowser(f.browser, JSON.parse(data));
       },
     });
-    f.request("bad-track", "resources/open", { node: "b:x", track: null });
-    assertEquals(
-      code(await f.browser.terminal("bad-track")),
-      "invalid_request",
-    );
+    for (const track of [null, "false", 0]) {
+      const id = `bad-track-${track}`;
+      f.request(id, "resources/open", { node: "b:x", track });
+      assertEquals(code(await f.browser.terminal(id)), "invalid_request");
+    }
     const operation = transport.request("checked", "resources/open", {
       node: "b:x",
       track: false,
