@@ -1,4 +1,4 @@
-# jdv (development version)
+# jdv 0.1.2
 
 - Hosts can pass `track: false` to `resources/open` to open the current value
   without following later assignments to the variable (#26).
