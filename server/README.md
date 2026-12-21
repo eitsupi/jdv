@@ -635,7 +635,7 @@ r-pkg/dev/vendor-cjson.sh --from-upstream /path/to/cJSON
 ```
 
 To regenerate the nanoarrow bundle, check out revision
-`ea215b000788ec2e94fc88bad5249290c94b01cd` and pass that checkout:
+`cccc888f60cb834a820e37b8d2371c089c889f5b` and pass that checkout:
 
 ```sh
 python3 r-pkg/dev/vendor-nanoarrow.py \

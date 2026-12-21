@@ -14,7 +14,7 @@ import tempfile
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-REVISION = "ea215b000788ec2e94fc88bad5249290c94b01cd"
+REVISION = "cccc888f60cb834a820e37b8d2371c089c889f5b"
 NAMESPACE = "JdvNanoarrow_"
 SELECTOR_PREFIX = "JDV_FLATCC_INCLUDE_"
 

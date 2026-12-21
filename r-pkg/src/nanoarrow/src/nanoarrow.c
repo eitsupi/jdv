@@ -237,9 +237,22 @@ void ArrowLayoutInit(struct ArrowLayout* layout, enum ArrowType storage_type) {
   }
 }
 
-void* ArrowMalloc(int64_t size) { return malloc(size); }
+void* ArrowMalloc(int64_t size) {
+  if (!_ArrowInt64FitsInSizeT(size)) {
+    return NULL;
+  }
 
-void* ArrowRealloc(void* ptr, int64_t size) { return realloc(ptr, size); }
+  return malloc((size_t)size);
+}
+
+void* ArrowRealloc(void* ptr, int64_t size) {
+  if (!_ArrowInt64FitsInSizeT(size)) {
+    free(ptr);
+    return NULL;
+  }
+
+  return realloc(ptr, (size_t)size);
+}
 
 void ArrowFree(void* ptr) { free(ptr); }
 
@@ -420,7 +433,7 @@ ArrowErrorCode ArrowSharedBufferInit(struct ArrowBuffer* shared,
   ArrowBufferInit(shared);
   shared->data = private_data->src.data;
   shared->size_bytes = private_data->src.size_bytes;
-  // Don't expose any extra capcity from src so that any calls to ArrowBufferAppend
+  // Don't expose any extra capacity from src so that any calls to ArrowBufferAppend
   // on this buffer will fail.
   shared->capacity_bytes = private_data->src.size_bytes;
   shared->allocator = ArrowBufferDeallocator(&ArrowSharedBufferFree, private_data);
@@ -542,7 +555,7 @@ static void ShiftAndAdd(struct ArrowStringView value, uint32_t* out, int64_t out
 
     const uint64_t multiple = kUInt32PowersOfTen[group_size];
 
-    memcpy(chunk_string, value.data + posn, group_size);
+    memcpy(chunk_string, value.data + posn, _ArrowInt64ToSizeT(group_size));
     chunk_string[group_size] = '\0';
     uint32_t chunk = (uint32_t)strtoll(chunk_string, NULL, 10);
 
@@ -627,8 +640,9 @@ ArrowErrorCode ArrowDecimalAppendDigitsToBuffer(const struct ArrowDecimal* decim
     int32_t value;
     memcpy(&value, decimal->words, sizeof(int32_t));
     NANOARROW_RETURN_NOT_OK(ArrowBufferReserve(buffer, 16));
-    int n_chars = snprintf((char*)buffer->data + buffer->size_bytes,
-                           (buffer->capacity_bytes - buffer->size_bytes), "%d", value);
+    int n_chars = snprintf(
+        (char*)buffer->data + buffer->size_bytes,
+        _ArrowInt64ToSizeT(buffer->capacity_bytes - buffer->size_bytes), "%d", value);
     if (n_chars <= 0) {
       return EINVAL;
     }
@@ -783,7 +797,8 @@ ArrowErrorCode ArrowDecimalAppendStringToBuffer(const struct ArrowDecimal* decim
         ArrowBufferResize(buffer, buffer->size_bytes + num_zeros_after_decimal + 2, 0));
 
     uint8_t* digits_start = buffer->data + is_negative;
-    memmove(digits_start + num_zeros_after_decimal + 2, digits_start, num_digits);
+    memmove(digits_start + num_zeros_after_decimal + 2, digits_start,
+            _ArrowInt64ToSizeT(num_digits));
     *digits_start++ = '0';
     *digits_start++ = '.';
     for (int i = 0; i < num_zeros_after_decimal; i++) {
@@ -1237,18 +1252,18 @@ ArrowErrorCode ArrowSchemaSetTypeUnion(struct ArrowSchema* schema, enum ArrowTyp
   // Max valid size would be +ud:0,1,...126 = 401 characters + null terminator
   char format_out[512];
   int64_t format_out_size = 512;
-  memset(format_out, 0, format_out_size);
+  memset(format_out, 0, _ArrowInt64ToSizeT(format_out_size));
   int n_chars;
   char* format_cursor = format_out;
 
   switch (type) {
     case NANOARROW_TYPE_SPARSE_UNION:
-      n_chars = snprintf(format_cursor, format_out_size, "+us:");
+      n_chars = snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), "+us:");
       format_cursor += n_chars;
       format_out_size -= n_chars;
       break;
     case NANOARROW_TYPE_DENSE_UNION:
-      n_chars = snprintf(format_cursor, format_out_size, "+ud:");
+      n_chars = snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), "+ud:");
       format_cursor += n_chars;
       format_out_size -= n_chars;
       break;
@@ -1263,12 +1278,13 @@ ArrowErrorCode ArrowSchemaSetTypeUnion(struct ArrowSchema* schema, enum ArrowTyp
   }
 
   if (n_children > 0) {
-    n_chars = snprintf(format_cursor, format_out_size, "0");
+    n_chars = snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), "0");
     format_cursor += n_chars;
     format_out_size -= n_chars;
 
     for (int64_t i = 1; i < n_children; i++) {
-      n_chars = snprintf(format_cursor, format_out_size, ",%" PRId64, i);
+      n_chars =
+          snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), ",%" PRId64, i);
       format_cursor += n_chars;
       format_out_size -= n_chars;
     }
@@ -1336,7 +1352,7 @@ ArrowErrorCode ArrowSchemaSetMetadata(struct ArrowSchema* schema, const char* me
   }
 
   if (metadata != NULL) {
-    size_t metadata_size = ArrowMetadataSizeOf(metadata);
+    size_t metadata_size = _ArrowInt64ToSizeT(ArrowMetadataSizeOf(metadata));
     schema->metadata = (const char*)ArrowMalloc(metadata_size);
     if (schema->metadata == NULL) {
       return ENOMEM;
@@ -1366,7 +1382,8 @@ ArrowErrorCode ArrowSchemaAllocateChildren(struct ArrowSchema* schema,
 
     schema->n_children = n_children;
 
-    memset(schema->children, 0, n_children * sizeof(struct ArrowSchema*));
+    memset(schema->children, 0,
+           _ArrowInt64ToSizeT(n_children) * sizeof(struct ArrowSchema*));
 
     for (int64_t i = 0; i < n_children; i++) {
       schema->children[i] = (struct ArrowSchema*)ArrowMalloc(sizeof(struct ArrowSchema));
@@ -2420,7 +2437,8 @@ static ArrowErrorCode ArrowMetadataGetValueInternal(const char* metadata,
   while (ArrowMetadataReaderRead(&reader, &existing_key, &existing_value) ==
          NANOARROW_OK) {
     int key_equal = key->size_bytes == existing_key.size_bytes &&
-                    strncmp(key->data, existing_key.data, existing_key.size_bytes) == 0;
+                    strncmp(key->data, existing_key.data,
+                            _ArrowInt64ToSizeT(existing_key.size_bytes)) == 0;
     if (key_equal) {
       value_out->data = existing_value.data;
       value_out->size_bytes = existing_value.size_bytes;
@@ -2524,7 +2542,7 @@ static ArrowErrorCode ArrowMetadataBuilderSetInternal(struct ArrowBuffer* buffer
 
     if (key->size_bytes == existing_key.size_bytes &&
         strncmp((const char*)key->data, (const char*)existing_key.data,
-                existing_key.size_bytes) == 0) {
+                _ArrowInt64ToSizeT(existing_key.size_bytes)) == 0) {
       result = ArrowMetadataBuilderAppendInternal(&new_buffer, key, value);
       value = NULL;
     } else {
@@ -2580,6 +2598,7 @@ ArrowErrorCode ArrowMetadataBuilderRemove(struct ArrowBuffer* buffer,
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3415,7 +3434,7 @@ ArrowErrorCode ArrowArrayAllocateChildren(struct ArrowArray* array, int64_t n_ch
     return ENOMEM;
   }
 
-  memset(array->children, 0, n_children * sizeof(struct ArrowArray*));
+  memset(array->children, 0, _ArrowInt64ToSizeT(n_children) * sizeof(struct ArrowArray*));
 
   for (int64_t i = 0; i < n_children; i++) {
     array->children[i] = (struct ArrowArray*)ArrowMalloc(sizeof(struct ArrowArray));
@@ -3503,6 +3522,15 @@ static ArrowErrorCode ArrowArrayViewInitFromArray(struct ArrowArrayView* array_v
   array_view->buffer_views[1].size_bytes = private_data->buffers[0].size_bytes;
   array_view->buffer_views[2].data.as_uint8 = private_data->buffers[1].data;
   array_view->buffer_views[2].size_bytes = private_data->buffers[1].size_bytes;
+
+  // As in ArrowArrayViewSetArray(), point at the variadic buffers and their sizes so
+  // that the values of a binary view or string view array can be validated
+  if (private_data->storage_type == NANOARROW_TYPE_STRING_VIEW ||
+      private_data->storage_type == NANOARROW_TYPE_BINARY_VIEW) {
+    array_view->n_variadic_buffers = private_data->n_variadic_buffers;
+    array_view->variadic_buffers = array->buffers + NANOARROW_BINARY_VIEW_FIXED_BUFFERS;
+    array_view->variadic_buffer_sizes = (int64_t*)array->buffers[array->n_buffers - 1];
+  }
 
   int result = ArrowArrayViewAllocateChildren(array_view, array->n_children);
   if (result != NANOARROW_OK) {
@@ -3594,6 +3622,21 @@ static ArrowErrorCode ArrowArrayFinalizeBuffers(struct ArrowArray* array) {
     }
 
     struct ArrowBuffer* buffer = ArrowArrayBuffer(array, i);
+
+    // An offsets buffer holds length + 1 offsets even for an empty array, and the C
+    // data interface carries no buffer sizes, so consumers read offsets[0]
+    // unconditionally. IPC permits a zero-length offsets buffer for an empty array
+    // (nanoarrow's encoder writes one), which would otherwise be exported as a pointer
+    // to no valid bytes (or into a neighbouring part of a shared message body).
+    if (private_data->layout.buffer_type[i] == NANOARROW_BUFFER_TYPE_DATA_OFFSET &&
+        array->length == 0 && buffer->size_bytes == 0) {
+      ArrowBufferReset(buffer);
+      int64_t zero = 0;
+      NANOARROW_RETURN_NOT_OK(ArrowBufferAppend(
+          buffer, &zero, private_data->layout.element_size_bits[i] / 8));
+      continue;
+    }
+
     if (buffer->data == NULL) {
       NANOARROW_RETURN_NOT_OK((ArrowBufferReserve(buffer, 1)));
     }
@@ -4162,9 +4205,21 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
   // unknown, assign the buffer size; otherwise, validate it.
   int64_t offset_plus_length = array_view->offset + array_view->length;
 
-  // Only loop over the first two buffers because the size of the third buffer
-  // is always data dependent for all current Arrow types.
-  for (int i = 0; i < 2; i++) {
+  // List views also have a fixed-size buffer containing element sizes.
+  const int n_buffers =
+      array_view->layout.buffer_type[2] == NANOARROW_BUFFER_TYPE_SIZE ? 3 : 2;
+  for (int i = 0; i < n_buffers; i++) {
+    // Ensure that the buffer sizes calculated below fit within an int64 (the largest
+    // is the element size in bits times offset + length + 1, rounded up to bytes)
+    int64_t element_size_bits = array_view->layout.element_size_bits[i];
+    if (element_size_bits > 0 &&
+        offset_plus_length > (INT64_MAX - 8) / element_size_bits - 1) {
+      ArrowErrorSet(error,
+                    "Offset + length of %" PRId64 " is too large for %s array buffer %d",
+                    offset_plus_length, ArrowTypeString(array_view->storage_type), i);
+      return EINVAL;
+    }
+
     int64_t element_size_bytes = array_view->layout.element_size_bits[i] / 8;
     // Initialize with a value that will cause an error if accidentally used uninitialized
     // Need to suppress the clang-tidy warning because gcc warns for possible use
@@ -4270,6 +4325,14 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
       break;
 
     case NANOARROW_TYPE_FIXED_SIZE_LIST:
+      if (array_view->layout.child_size_elements > 0 &&
+          offset_plus_length > INT64_MAX / array_view->layout.child_size_elements) {
+        ArrowErrorSet(error,
+                      "Offset + length of %" PRId64
+                      " is too large for fixed_size_list array with list size %" PRId64,
+                      offset_plus_length, array_view->layout.child_size_elements);
+        return EINVAL;
+      }
       child_min_length = (array_view->offset + array_view->length) *
                          array_view->layout.child_size_elements;
       if (array_view->children[0]->length < child_min_length) {
@@ -4364,6 +4427,49 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
   return NANOARROW_OK;
 }
 
+// Like ArrowArrayViewGetIntUnsafe() for the integer types, but without assuming
+// that the data buffer is aligned to the element size: the C Data interface
+// allows unaligned buffers
+static int64_t ArrowArrayViewGetIntUnaligned(const struct ArrowArrayView* array_view,
+                                             int64_t i) {
+  const uint8_t* data = array_view->buffer_views[1].data.as_uint8;
+  i += array_view->offset;
+  switch (array_view->storage_type) {
+    case NANOARROW_TYPE_INT64: {
+      int64_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_UINT64: {
+      uint64_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return (int64_t)value;
+    }
+    case NANOARROW_TYPE_INT32: {
+      int32_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_UINT32: {
+      uint32_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_INT16: {
+      int16_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_UINT16: {
+      uint16_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    default:
+      return ArrowArrayViewGetIntUnsafe(array_view, i - array_view->offset);
+  }
+}
+
 static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
                                          struct ArrowError* error) {
   // Perform minimal validation. This will validate or assign
@@ -4380,7 +4486,10 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_STRING:
     case NANOARROW_TYPE_BINARY:
-      if (array_view->buffer_views[1].size_bytes != 0) {
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int32_t)) {
         first_offset = ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
                                                      array_view->offset);
         if (first_offset < 0) {
@@ -4418,7 +4527,10 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
 
     case NANOARROW_TYPE_LARGE_STRING:
     case NANOARROW_TYPE_LARGE_BINARY:
-      if (array_view->buffer_views[1].size_bytes != 0) {
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int64_t)) {
         first_offset = ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1],
                                                      array_view->offset);
         if (first_offset < 0) {
@@ -4469,7 +4581,10 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
 
     case NANOARROW_TYPE_LIST:
     case NANOARROW_TYPE_MAP:
-      if (array_view->buffer_views[1].size_bytes != 0) {
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int32_t)) {
         first_offset = ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
                                                      array_view->offset);
         if (first_offset < 0) {
@@ -4499,7 +4614,10 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
       break;
 
     case NANOARROW_TYPE_LARGE_LIST:
-      if (array_view->buffer_views[1].size_bytes != 0) {
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int64_t)) {
         first_offset = ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1],
                                                      array_view->offset);
         if (first_offset < 0) {
@@ -4534,7 +4652,7 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
         break;
       }
 
-      int64_t first_run_end = ArrowArrayViewGetIntUnsafe(run_ends_view, 0);
+      int64_t first_run_end = ArrowArrayViewGetIntUnaligned(run_ends_view, 0);
       if (first_run_end < 1) {
         ArrowErrorSet(
             error,
@@ -4545,7 +4663,7 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
 
       // offset + length < INT64_MAX is checked in ArrowArrayViewValidateMinimal()
       int64_t last_run_end =
-          ArrowArrayViewGetIntUnsafe(run_ends_view, run_ends_view->length - 1);
+          ArrowArrayViewGetIntUnaligned(run_ends_view, run_ends_view->length - 1);
       if (last_run_end < offset_plus_length) {
         ArrowErrorSet(error,
                       "Last run end is %" PRId64 " but it should be >= (%" PRId64
@@ -4669,6 +4787,240 @@ static int ArrowAssertInt8In(struct ArrowBufferView view, const int8_t* values,
   return NANOARROW_OK;
 }
 
+// The byte ranges below implement the grammar in RFC 3629, Section 4:
+// https://www.rfc-editor.org/rfc/rfc3629.html#section-4
+// Returns the length of the longest prefix of data that is valid UTF-8, so
+// data is valid UTF-8 if and only if the result is size_bytes. Overlong encodings,
+// surrogates (U+D800 to U+DFFF), code points above U+10FFFF, stray continuation bytes
+// and truncated sequences are all invalid.
+static int64_t ArrowUtf8ValidPrefix(const uint8_t* data, int64_t size_bytes) {
+  int64_t i = 0;
+  while (i < size_bytes) {
+    const uint8_t lead = data[i];
+
+    if (lead < 0x80) {
+      // After an ASCII byte, skip any further ASCII eight bytes at a time
+      i++;
+      while (size_bytes - i >= 8) {
+        uint64_t word;
+        memcpy(&word, data + i, sizeof(word));
+        if ((word & 0x8080808080808080ULL) != 0) {
+          break;
+        }
+        i += 8;
+      }
+      continue;
+    }
+
+    if (lead < 0xE0) {
+      // Two bytes (U+0080 to U+07FF); 0xC0 and 0xC1 would be overlong
+      if (lead < 0xC2 || size_bytes - i < 2 || (data[i + 1] & 0xC0) != 0x80) {
+        return i;
+      }
+      i += 2;
+      continue;
+    }
+
+    if (lead < 0xF0) {
+      // Three bytes (U+0800 to U+FFFF), excluding overlong encodings (0xE0 followed
+      // by less than 0xA0) and surrogates (0xED followed by 0xA0 or more)
+      if (size_bytes - i < 3) {
+        return i;
+      }
+      const uint8_t second = data[i + 1];
+      const uint8_t second_min = lead == 0xE0 ? 0xA0 : 0x80;
+      const uint8_t second_max = lead == 0xED ? 0x9F : 0xBF;
+      if (second < second_min || second > second_max || (data[i + 2] & 0xC0) != 0x80) {
+        return i;
+      }
+      i += 3;
+      continue;
+    }
+
+    // Four bytes (U+10000 to U+10FFFF), excluding overlong encodings (0xF0 followed by
+    // less than 0x90) and code points above U+10FFFF (0xF4 followed by 0x90 or more, or
+    // a lead byte above 0xF4)
+    if (lead > 0xF4 || size_bytes - i < 4) {
+      return i;
+    }
+    const uint8_t second = data[i + 1];
+    const uint8_t second_min = lead == 0xF0 ? 0x90 : 0x80;
+    const uint8_t second_max = lead == 0xF4 ? 0x8F : 0xBF;
+    if (second < second_min || second > second_max || (data[i + 2] & 0xC0) != 0x80 ||
+        (data[i + 3] & 0xC0) != 0x80) {
+      return i;
+    }
+    i += 4;
+  }
+
+  return size_bytes;
+}
+
+static int64_t ArrowArrayViewGetOffsetUnsafe(const struct ArrowArrayView* array_view,
+                                             int64_t i) {
+  if (array_view->layout.element_size_bits[1] == 32) {
+    return ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1], i);
+  } else {
+    return ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1], i);
+  }
+}
+
+static int ArrowArrayViewValidateUtf8Element(const struct ArrowArrayView* array_view,
+                                             int64_t i, const uint8_t* value,
+                                             int64_t size_bytes,
+                                             struct ArrowError* error) {
+  if (size_bytes == 0) {
+    return NANOARROW_OK;
+  }
+
+  int64_t valid_bytes = ArrowUtf8ValidPrefix(value, size_bytes);
+  if (valid_bytes != size_bytes) {
+    ArrowErrorSet(error,
+                  "[%" PRId64
+                  "] Expected valid UTF-8 %s value but found invalid "
+                  "sequence at byte %" PRId64,
+                  i, ArrowTypeString(array_view->storage_type), valid_bytes);
+    return EINVAL;
+  }
+
+  return NANOARROW_OK;
+}
+
+// Check that every non-null value of a string or large string array is valid UTF-8.
+// A code point split across two values is invalid. The fast path also checks bytes
+// in null slots, but invalid UTF-8 in a null slot does not fail validation: the
+// fallback checks non-null values individually.
+static int ArrowArrayViewValidateUtf8(const struct ArrowArrayView* array_view,
+                                      struct ArrowError* error) {
+  // The offsets buffer of a zero-length array may be empty
+  if (array_view->length == 0) {
+    return NANOARROW_OK;
+  }
+
+  const uint8_t* data = array_view->buffer_views[2].data.as_uint8;
+
+  // The values (including those of null slots) are the contiguous range of bytes
+  // between the first and last offsets. If that whole range is valid and every value
+  // begins on a code point boundary (i.e., not with a continuation byte), every value is
+  // valid, which avoids validating short values one at a time. Otherwise, check the
+  // non-null values one at a time to find (and report) the first invalid one.
+  {
+    int64_t first = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset);
+    int64_t last = ArrowArrayViewGetOffsetUnsafe(array_view,
+                                                 array_view->offset + array_view->length);
+    if (first == last) {
+      return NANOARROW_OK;
+    }
+
+    int ok = ArrowUtf8ValidPrefix(data + first, last - first) == last - first;
+    for (int64_t i = 1; ok && i < array_view->length; i++) {
+      int64_t start = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset + i);
+      ok = start == last || (data[start] & 0xC0) != 0x80;
+    }
+
+    if (ok) {
+      return NANOARROW_OK;
+    }
+  }
+
+  for (int64_t i = 0; i < array_view->length; i++) {
+    if (ArrowArrayViewIsNull(array_view, i)) {
+      continue;
+    }
+
+    int64_t start = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset + i);
+    int64_t end = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset + i + 1);
+    if (end > start) {
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8Element(
+          array_view, i, data + start, end - start, error));
+    }
+  }
+
+  return NANOARROW_OK;
+}
+
+// Check that every non-null view of a binary view or string view array refers to bytes
+// that exist (and, for a string view, that they are valid UTF-8). The bytes of an
+// out-of-line value can't be checked without this, and Arrow C++ performs the same
+// checks. Null views are not checked.
+static int ArrowArrayViewValidateBinaryViews(const struct ArrowArrayView* array_view,
+                                             struct ArrowError* error) {
+  const int is_string = array_view->storage_type == NANOARROW_TYPE_STRING_VIEW;
+  const int64_t n_variadic_buffers = array_view->n_variadic_buffers;
+
+  for (int64_t i = 0; i < array_view->length; i++) {
+    if (ArrowArrayViewIsNull(array_view, i)) {
+      continue;
+    }
+
+    const uint8_t* view_data =
+        array_view->buffer_views[1].data.as_uint8 +
+        (array_view->offset + i) * (int64_t)sizeof(union ArrowBinaryView);
+    // Read only the size first so that inline binary values do not load the
+    // rest of the view.
+    int32_t size;
+    memcpy(&size, view_data, sizeof(size));
+
+    const int64_t size_bytes = size;
+    if (size_bytes < 0) {
+      ArrowErrorSet(error, "[%" PRId64 "] Expected view size >= 0 but found %" PRId64, i,
+                    size_bytes);
+      return EINVAL;
+    }
+
+    if (size_bytes <= NANOARROW_BINARY_VIEW_INLINE_SIZE) {
+      if (is_string) {
+        NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8Element(
+            array_view, i, view_data + offsetof(struct ArrowBinaryViewInlined, data),
+            size_bytes, error));
+      }
+      continue;
+    }
+
+    int32_t buffer_index32;
+    memcpy(&buffer_index32, view_data + offsetof(struct ArrowBinaryViewRef, buffer_index),
+           sizeof(buffer_index32));
+    const int64_t buffer_index = buffer_index32;
+    if (buffer_index < 0 || buffer_index >= n_variadic_buffers) {
+      ArrowErrorSet(error,
+                    "[%" PRId64 "] Expected view buffer index >= 0 and < %" PRId64
+                    " but found %" PRId64,
+                    i, n_variadic_buffers, buffer_index);
+      return EINVAL;
+    }
+
+    if (array_view->variadic_buffer_sizes == NULL) {
+      ArrowErrorSet(error, "Expected variadic buffer sizes for %" PRId64 " buffer(s)",
+                    n_variadic_buffers);
+      return EINVAL;
+    }
+
+    int64_t buffer_size;
+    memcpy(&buffer_size, array_view->variadic_buffer_sizes + buffer_index,
+           sizeof(buffer_size));
+
+    int32_t offset32;
+    memcpy(&offset32, view_data + offsetof(struct ArrowBinaryViewRef, offset),
+           sizeof(offset32));
+    const int64_t offset = offset32;
+    if (offset < 0 || offset + size_bytes > buffer_size) {
+      ArrowErrorSet(error,
+                    "[%" PRId64 "] Expected view range %" PRId64 "-%" PRId64
+                    " to be within variadic buffer %" PRId64 " of size %" PRId64,
+                    i, offset, offset + size_bytes, buffer_index, buffer_size);
+      return EINVAL;
+    }
+
+    if (is_string) {
+      const uint8_t* buffer = (const uint8_t*)array_view->variadic_buffers[buffer_index];
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8Element(
+          array_view, i, buffer + offset, size_bytes, error));
+    }
+  }
+
+  return NANOARROW_OK;
+}
+
 static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
                                       struct ArrowError* error) {
   for (int i = 0; i < NANOARROW_MAX_FIXED_BUFFERS; i++) {
@@ -4696,6 +5048,19 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
       default:
         break;
     }
+  }
+
+  switch (array_view->storage_type) {
+    case NANOARROW_TYPE_STRING:
+    case NANOARROW_TYPE_LARGE_STRING:
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8(array_view, error));
+      break;
+    case NANOARROW_TYPE_BINARY_VIEW:
+    case NANOARROW_TYPE_STRING_VIEW:
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateBinaryViews(array_view, error));
+      break;
+    default:
+      break;
   }
 
   if (array_view->storage_type == NANOARROW_TYPE_DENSE_UNION ||
@@ -4750,9 +5115,9 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
   if (array_view->storage_type == NANOARROW_TYPE_RUN_END_ENCODED) {
     struct ArrowArrayView* run_ends_view = array_view->children[0];
     if (run_ends_view->length > 0) {
-      int64_t last_run_end = ArrowArrayViewGetIntUnsafe(run_ends_view, 0);
+      int64_t last_run_end = ArrowArrayViewGetIntUnaligned(run_ends_view, 0);
       for (int64_t i = 1; i < run_ends_view->length; i++) {
-        const int64_t run_end = ArrowArrayViewGetIntUnsafe(run_ends_view, i);
+        const int64_t run_end = ArrowArrayViewGetIntUnaligned(run_ends_view, i);
         if (run_end <= last_run_end) {
           ArrowErrorSet(
               error,
@@ -4779,11 +5144,11 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
          i++) {
       int64_t offset, size;
       if (array_view->storage_type == NANOARROW_TYPE_LIST_VIEW) {
-        offset = offsets.data.as_int32[i];
-        size = sizes.data.as_int32[i];
+        offset = ArrowBufferViewGetInt32Unsafe(&offsets, i);
+        size = ArrowBufferViewGetInt32Unsafe(&sizes, i);
       } else {
-        offset = offsets.data.as_int64[i];
-        size = sizes.data.as_int64[i];
+        offset = ArrowBufferViewGetInt64Unsafe(&offsets, i);
+        size = ArrowBufferViewGetInt64Unsafe(&sizes, i);
       }
 
       if (offset < 0) {
@@ -4798,7 +5163,8 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
         return EINVAL;
       }
 
-      if ((offset + size) > child_len) {
+      // offset and size are non-negative here, so this cannot overflow like their sum
+      if (size > child_len - offset) {
         ArrowErrorSet(error,
                       "Offset: %" PRId64 " + size: %" PRId64 " at index: %" PRId64
                       " exceeds length of child view: %" PRId64,
@@ -4824,7 +5190,7 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
         continue;
       }
 
-      int64_t index = ArrowArrayViewGetIntUnsafe(array_view, i);
+      int64_t index = ArrowArrayViewGetIntUnaligned(array_view, i);
       if (index < 0 || index >= dictionary_length) {
         ArrowErrorSet(error,
                       "[%" PRId64 "] Expected dictionary index >= 0 and < %" PRId64
@@ -4909,8 +5275,9 @@ static void ArrowArrayViewCompareBuffer(const struct ArrowArrayView* actual,
   SET_NOT_EQUAL_AND_RETURN_IF(
       actual->buffer_views[i].size_bytes != expected->buffer_views[i].size_bytes, state);
 
-  int64_t buffer_size = actual->buffer_views[i].size_bytes;
-  if (buffer_size > 0) {
+  int64_t size_bytes = actual->buffer_views[i].size_bytes;
+  if (size_bytes > 0) {
+    size_t buffer_size = _ArrowInt64ToSizeT(size_bytes);
     SET_NOT_EQUAL_AND_RETURN_IF(
         memcmp(actual->buffer_views[i].data.data, expected->buffer_views[i].data.data,
                buffer_size) != 0,
