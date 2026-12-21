@@ -563,3 +563,19 @@ test_that("the handle API does not accept resources/subscribe", {
     class = "jdv_error_method_not_found"
   )
 })
+
+test_that(
+  "subscriptions notice a new signature even for the same function type",
+  {
+    skip_if_not(.jdv_track_supported())
+    chg_session()
+    chg_assign(jdvchg_fun = function(x) x, jdvchg_prim = sum)
+    expect_true(chg_subscribe()$result$enabled)
+    assign("jdvchg_fun", function(x) 2, envir = globalenv())
+    expect_identical(chg_observe(), character())
+    assign("jdvchg_fun", function(x, y = 2) x, envir = globalenv())
+    expect_identical(chg_observe(), "resources/changed")
+    assign("jdvchg_prim", length, envir = globalenv())
+    expect_identical(chg_observe(), "resources/changed")
+  }
+)

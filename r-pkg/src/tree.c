@@ -659,12 +659,12 @@ static int fingerprint_ascii_name(SEXP name)
 }
 
 #if JDV_HAS_R46_API
+/* Functions of the same type can have different displayed signatures. */
 static int fingerprint_plain_type(SEXPTYPE type)
 {
     switch (type) {
     case NILSXP: case LGLSXP: case INTSXP: case REALSXP: case CPLXSXP:
-    case STRSXP: case RAWSXP: case VECSXP: case EXPRSXP: case CLOSXP:
-    case BUILTINSXP: case SPECIALSXP:
+    case STRSXP: case RAWSXP: case VECSXP: case EXPRSXP:
         return 1;
     default:
         return 0;

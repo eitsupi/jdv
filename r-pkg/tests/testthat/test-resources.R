@@ -67,8 +67,8 @@ test_that("the root lists global bindings with kind, summary, and class", {
   expect_identical(listed$jdvres_list$summary, "list (2)")
   expect_identical(listed$jdvres_chr$summary, "character (2)")
   expect_identical(listed$jdvres_factor$summary, "factor (2)")
-  expect_identical(listed$jdvres_fun$summary, "function")
-  expect_identical(listed$jdvres_prim$summary, "function")
+  expect_identical(listed$jdvres_fun$summary, "function (x)")
+  expect_identical(listed$jdvres_prim$summary, "function (..., na.rm = FALSE)")
   expect_identical(listed$jdvres_mat$class, list("matrix", "array"))
   # An environment summary has no binding count, so listing never walks one.
   expect_identical(listed$jdvres_self$summary, "environment")
@@ -1404,4 +1404,51 @@ test_that("checked continuation detects a shifted boundary at equal count", {
   more <- res_children(offset = first$next_offset, token = first$token)
   expect_identical(more$error$code, "unavailable")
   expect_identical(more$error$details$reason, "stale")
+})
+
+test_that("function summaries show arguments without evaluating defaults", {
+  summary_of <- function(x) {
+    .jdv_resource_summary(x, .jdv_tree_info(x))
+  }
+  expect_identical(summary_of(function() NULL), "function ()")
+  expect_identical(
+    summary_of(function(x, y = 2, ...) stop("body")),
+    "function (x, y = 2, ...)"
+  )
+  expect_identical(
+    summary_of(function(`a b` = stop("default")) NULL),
+    'function (`a b` = stop("default"))'
+  )
+  expect_identical(
+    summary_of(compiler::cmpfun(function(x = 2) x)),
+    "function (x = 2)"
+  )
+  expect_identical(summary_of(quote), "function (expr)")
+  if (l10n_info()[["UTF-8"]]) {
+    expect_identical(
+      summary_of(function(x = "\u6771") x),
+      'function (x = "\u6771")'
+    )
+  }
+  expect_identical(summary_of(`if`), "function")
+  expect_identical(summary_of(`+`), "function (e1, e2)")
+  f <- function(x) {
+    NULL
+  }
+  formals(f) <- list(x = 1:1000000000)
+  expect_identical(summary_of(f), "function")
+  formals(f) <- list(x = strrep("a", 100000L))
+  expect_identical(summary_of(f), "function")
+  formals(f) <- list(x = strrep("a", 1200L))
+  long <- summary_of(f)
+  expect_identical(nchar(long), 1000L)
+  expect_true(endsWith(long, "\u2026"))
+
+  # The line budget can run out well before the character budget.
+  block <- as.call(c(list(as.name("{")), rep(list(quote(a())), 50L)))
+  formals(f) <- list(x = block)
+  multiline <- summary_of(f)
+  expect_lt(nchar(multiline), 1000L)
+  expect_false(grepl("\n", multiline))
+  expect_true(endsWith(multiline, "\u2026"))
 })

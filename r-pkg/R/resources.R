@@ -139,8 +139,60 @@
   }
 }
 
-# The one-line summary of a listed value, built from `info` and the stored
-# `dim` and `row.names` attributes alone. It reads no element and calls no
+# Deparse a function expression with a dummy body so that neither the body
+# nor source references of the listed function are inspected. Check defaults
+# before deparsing, with smaller budgets than for an explicitly opened view.
+.jdv_resource_signature <- function(x) {
+  tryCatch(
+    {
+      if (is.primitive(x)) {
+        x <- args(x)
+        if (is.null(x)) {
+          return("function")
+        }
+      }
+      signature <- call("function", formals(x), NULL)
+      if (
+        !identical(
+          .Call(C_jdv_object_scan, signature, c(1024, 64, 32768)),
+          "ok"
+        )
+      ) {
+        return("function")
+      }
+      lines <- deparse(
+        signature,
+        width.cutoff = 500L,
+        backtick = TRUE,
+        control = "keepInteger",
+        nlines = 33L
+      )
+      # Request one extra line to distinguish truncation from an exact fit.
+      truncated <- length(lines) > 32L
+      if (truncated) {
+        lines <- lines[seq_len(32L)]
+      }
+      text <- if (length(lines) == 1L) {
+        lines
+      } else {
+        paste(trimws(lines), collapse = " ")
+      }
+      if (!truncated) {
+        text <- sub(" NULL$", "", text)
+      }
+      text <- enc2utf8(sub("^function *", "function ", text))
+      if (truncated || nchar(text) > .jdv_tree_text_limit) {
+        text <- paste0(substr(text, 1L, .jdv_tree_text_limit - 1L), "\u2026")
+      }
+      text
+    },
+    error = function(e) "function",
+    warning = function(w) "function"
+  )
+}
+
+# The one-line summary uses stored metadata and, for plain functions, the
+# signature. It reads no vector element of the listed value and calls no
 # function that can dispatch on the class of the value: attr(),
 # .row_names_info() and the C reader behind `info` are not generic, whereas
 # length(), dim(), names(), levels(), `[` and format() are (?InternalMethods).
@@ -170,7 +222,7 @@
   text <- if (
     !length(info$class) && type %in% c("closure", "builtin", "special")
   ) {
-    "function"
+    .jdv_resource_signature(x)
   } else if (isTRUE(shape$foreign)) {
     # A table of another package: its rows and columns when they are known
     # without running it, its length for a column, or else its class.
@@ -885,6 +937,15 @@
 
 .jdv_resource_changed_message <- '{"method":"resources/changed","params":{}}'
 
+# The displayed class cannot distinguish an explicit "function" class from
+# an implicit one. Record eligibility from the same read as the entry.
+.jdv_resource_plain_function <- function(x) {
+  is.function(x) &&
+    !is.object(x) &&
+    !isS4(x) &&
+    is.null(attr(x, "dim", exact = TRUE))
+}
+
 # The display metadata of every binding of the global environment, in a fixed
 # order that does not depend on the locale or on the order ls() returns. The
 # page order of the listing is not needed here, only a repeatable one.
@@ -893,13 +954,11 @@
 # itself, so the entries of the previous scan are reused. A fingerprint from C
 # (see C_jdv_resources_fingerprint) records, for a binding whose entry is
 # decided by a few stored facts, its read status, type and stored length, or
-# for a plain data frame its column and row counts. An entry is reused only when the binding has the same name and a
-# nonzero fingerprint equal to the one taken from the read the entry was built
-# from; every other binding, such as an object with a class or `dim`, an S4
-# object, an environment or a table of another package, is described again
-# each time. The result is therefore the list that describing every binding
-# would give. Only the entries and the names and numbers of the fingerprints
-# are kept, never a value.
+# for a plain data frame its column and row counts. A whole entry is reused
+# only when the name and nonzero fingerprint match the previous read. For a
+# plain function of the same type we rebuild just the signature. Other values
+# without a fingerprint are described in full on every scan. The cache holds
+# only display entries, names and numbers, never the values themselves.
 .jdv_resources_scan <- function() {
   names <- .jdv_resources_scan_names()
   prints <- .jdv_resources_fingerprint(names)
@@ -925,9 +984,27 @@
   code <- prints$code
   a <- prints$a
   b <- prints$b
+  plain_function <- logical(length(names))
   describe <- function(i) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
+    plain <- .jdv_resource_plain_function(read$value)
+    if (
+      plain &&
+        !is.null(cache) &&
+        !is.na(at[[i]]) &&
+        cache$plain_function[[at[[i]]]]
+    ) {
+      prior <- cache$entries[[at[[i]]]]
+      if (identical(prior$type, typeof(read$value))) {
+        plain_function[[i]] <<- TRUE
+        prior$summary <- .jdv_resource_signature(read$value)
+        entries[[i]] <<- prior
+        code[[i]] <<- 0L
+        return(invisible(NULL))
+      }
+    }
     entries[[i]] <<- .jdv_resource_child(names[[i]], read)
+    plain_function[[i]] <<- plain && isTRUE(entries[[i]]$viewable)
     taken <- .jdv_resources_fingerprint_read(names[[i]], read)
     code[[i]] <<- taken$code
     a[[i]] <<- taken$a
@@ -944,7 +1021,8 @@
   # changing bindings end the checks after a few passes: the cache is then
   # dropped and every binding is described again without it, as a scan without
   # the cache would.
-  ran_method <- any(code[!reuse] == 0L)
+  # Plain functions need a fresh signature but cannot run a table method.
+  ran_method <- any(!reuse & code == 0L & !plain_function)
   passes <- 0L
   while (ran_method && passes < .jdv_resources_scan_passes) {
     passes <- passes + 1L
@@ -958,7 +1036,7 @@
     for (i in stale) {
       describe(i)
     }
-    ran_method <- any(code[stale] == 0L)
+    ran_method <- any(code[stale] == 0L & !plain_function[stale])
   }
   if (ran_method) {
     .jdv_state$res_cache <- NULL
@@ -967,6 +1045,7 @@
   .jdv_state$res_cache <- list(
     names = names,
     entries = entries,
+    plain_function = plain_function,
     code = code,
     a = a,
     b = b

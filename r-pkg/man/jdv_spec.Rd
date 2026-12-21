@@ -1293,10 +1293,17 @@ without the user choosing individual objects: it never reads elements, calls
 \code{\link[=format]{format()}}, or calls a generic such as \code{\link[=length]{length()}}, \code{\link[=dim]{dim()}}, \code{\link[=names]{names()}}, or
 \code{[}. It is the class (or type) name followed by the stored size:
 \verb{data.frame [32 × 11]} (rows and columns), \verb{matrix double [3 × 4]},
-\code{double (100)}, \code{factor (150)}, \code{list (5)}, \code{function}, \code{environment} (no
-binding count), and the class name of an S4 object. A length is the stored
-length of the object, not the result of a user-defined \code{\link[=length]{length()}} method. The
-summary after a value is opened with \code{object/children} is unchanged.
+\code{double (100)}, \code{factor (150)}, \code{list (5)}, \code{environment} (no binding count),
+and the class name of an S4 object. A length is the stored length of the
+object, not the result of a user-defined \code{\link[=length]{length()}} method. The summary after
+a value is opened with \code{object/children} is unchanged.
+
+For a function without a class, the summary shows the argument list, for
+example \verb{function (x, y = 2)}. The producer reads the formals without
+evaluating defaults or reading the body. It uses \code{\link[=args]{args()}} for primitives. A
+trailing ellipsis marks a truncated signature. The summary falls back to
+\code{function} if the signature is unavailable or cannot be inspected safely
+within the listing limits.
 
 A binding, at the root or in an environment below it, is read without
 evaluating it. Promises that have not been forced, active bindings, and

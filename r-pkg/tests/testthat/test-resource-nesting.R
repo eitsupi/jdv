@@ -621,3 +621,17 @@ test_that("tables of other packages list no children even when asked", {
   )
   expect_identical(res_children(node = below)$error$code, "unavailable")
 })
+
+test_that("a checked child with a changed signature must be listed again", {
+  skip_if_not(.jdv_track_supported())
+  res_session()
+  res_assign(jdvnest_functions = list(f = function(x = 1) x))
+  page <- nest_expand("jdvnest_functions")
+  item <- res_child_of(page, "f")
+  expect_identical(item$summary, "function (x = 1)")
+  assign("jdvnest_functions", list(f = function(x = 2) x), globalenv())
+  opened <- res_rpc("resources/open", list(node = item$id, token = page$token))
+  expect_identical(opened$error$details$reason, "stale")
+  updated <- nest_expand("jdvnest_functions")
+  expect_identical(res_child_of(updated, "f")$summary, "function (x = 2)")
+})
