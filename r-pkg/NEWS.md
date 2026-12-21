@@ -1,67 +1,44 @@
 # jdv (development version)
 
+# jdv 0.1.2
+
+## New features
+
+- `jdv_view()` and `jdv_register()` gain a `display` argument with four options:
+  `"auto"` (the default), `"tree"`, `"object"`, and `"print"`. Hosts and the
+  built-in viewer can also select the display mode (#23).
+- In supported hosts, functions, symbols, calls, formulas, and classless
+  external pointers, weak references, and byte code now open as object views.
+  These snapshots show code, a primitive's name, or the type without
+  evaluating the value or calling its methods (#19).
+- Hosts can declare which views they support via `jdv_connect(host = ...)`,
+  the new `jdv_session_start()`, or the viewer discovery file (#18).
+- New `jdv_rpc_response()` lets embedded hosts receive both the JSON header
+  and the binary Arrow IPC body of a `stream/next` response (#9).
+- `jdv_connection()` now reports the current session ID in `session` (#9).
+
+## Resource tree
+
+- You can now browse nested values, including data frame columns, list
+  elements, environment bindings, and S4 slots. Opening a child creates a
+  snapshot that doesn't follow later assignments to the variable (#11).
+- The tree now shows available dimensions or lengths for Arrow and Polars
+  objects without scanning datasets, running queries, or expanding object
+  internals. It calls no method for an object that only shares a class name,
+  or when the global environment binds a method of the same name (#12, #33).
+- Function summaries now show arguments and defaults when available (#27).
+- Hosts can request checked listings to detect stale selections before
+  opening an item or fetching another page (#10).
 - Hosts can pass `track: false` to `resources/open` to open the current value
   without following later assignments to the variable (#26).
+- Watching the global environment is now faster because the tree reuses
+  descriptions of many unchanged variables (#15, #31).
 
-- Functions, symbols, calls, and formulas, and external pointers, weak
-  references, and byte code without a class, now open as object views when
-  the host has declared that it displays them. An object view shows a
-  function's source kept in memory (or its deparsed code), the code of a
-  language object, the name of a primitive, or the type of other values,
-  without evaluating anything or calling a method of the value. Other values open as before, and so does everything for hosts
-  that have not declared object views. An object view is a snapshot: it does
-  not follow the variable it was opened from.
-- Resource tree summaries show function arguments and defaults when available,
-  so users can identify functions without opening them (#27).
-- A host can now declare which view kinds it displays before a session
-  starts, so that jdv sends a new view kind only to hosts that display it.
-  `jdv_connect()` gains a `host` argument for an explicit address, the new
-  `jdv_session_start()` starts an embedded session with a declaration, and the
-  viewer discovery file may carry one next to its address. Without a
-  declaration, jdv sends the same views as before.
-- New `jdv_rpc_response()` lets an embedding host, such as a Jupyter kernel
-  extension, receive binary responses. It returns the JSON response header and
-  the raw Arrow IPC body of a `stream/next` page, which `jdv_rpc()` cannot
-  return.
-- `jdv_connection()` now reports the `session` id of the current session, as
-  sent in its `hello`. A host can use it to tell whether the session it started
-  is still the current one.
-- A `stream/next` page is no longer lost when the warnings raised while reading
-  it do not fit in the response header. The warnings are replaced by a short
-  note, and the page is returned. This also applies to the built-in viewer.
-- The resource tree can now check that a selection still matches the listing
-  it came from. A host that asks for a checked listing receives a token with
-  each page and passes it back to continue the listing or open an item; an
-  observed change makes the request fail as stale instead of opening a
-  different object. A host that controls evaluation can also expire all
-  checked listings after each evaluation. Hosts that do not ask for checked
-  listings receive the same responses as before.
-- Watching the global environment for the resource tree is much cheaper. After
-  each top-level command R used to describe every variable again. It now
-  reuses the description of a variable with an ASCII name whose value has no
-  class, `dim` or S4 bit (or is a plain data frame) when its type, stored
-  length and read state, or the data frame's column and row counts, are
-  unchanged. Other variables, such as objects with a class, and all
-  variables when the watch starts are described as before. What is reported as
-  a change is unchanged.
-- The resource tree now lists what is inside a variable: the elements of lists
-  (including the columns of data frames), pairlists, and expressions, the
-  bindings of environments, and the slots of S4 objects, down to 32 levels.
-  Nothing is evaluated and no method of the listed classes is called. Each
-  entry also carries the stored `length` and `dim` when they are cheap to read.
-  A node below a variable opens as its own view, titled like `x$a` or
-  `x[[2]]`, which does not follow the variable.
-- The resource tree lists Arrow tables and record batches and Polars data
-  frames as tables with their rows and columns from `dim()`, and Polars series
-  with their length. Arrow datasets and queries show their column count from
-  `names()` without running a scan or the query, and Arrow readers show their
-  columns from `dim()`. Polars lazy frames are listed as tables by class
-  alone, without resolving their schema. None of these is expanded into its
-  internals. An Arrow object is recognized only if it also inherits
-  `ArrowObject` (except queries), and a Polars object only if it inherits
-  `polars_object`. If a possible method name is bound in the global
-  environment or jdv cannot check it, the resource tree shows the class
-  without calling the method to determine the size (#33).
+## Bug fixes and other changes
+
+- `stream/next` now returns the page even when warnings are too long for
+  the response header. A short note replaces the warnings (#9).
+- The bundled nanoarrow C library has been updated to 0.10.0 (#8).
 
 # jdv 0.1.1
 
