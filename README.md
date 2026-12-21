@@ -4,16 +4,18 @@ jdv is a lightweight (C-based, zero dependency) data viewer for R.
 
 ## Features
 
-jdv has three kinds of views:
+The reference viewer supports the following views:
 
 - **Data frames:** Sort, filter, and page through data frames and matrices.
 - **Lists:** Browse lists and other R objects as a tree.
+- **Object views:** Read function source code, calls, and formulas as text.
 - **Apache Arrow:** View Arrow data as is, through the Arrow C stream interface.
 
-The viewer also has a resource explorer. Once R connects, it lists the
-variables of the global environment, so you can open one without calling
-`jdv_view()`. The list updates by itself after each top-level command finishes
-(variables added, removed, or changed in class), without pressing Refresh.
+The viewer also has a resource explorer. Once R connects, it lists the variables
+in the global environment. On R 4.6 or newer, you can expand and open variables
+without calling `jdv_view()`. The list refreshes after a top-level command adds or
+removes a variable or changes a displayed detail such as a data frame's
+dimensions or a function's signature.
 
 ## Why jdv?
 
@@ -53,7 +55,7 @@ Lists open as a tree:
 jdv::jdv_view(list(summary = summary(penguins), first_rows = head(penguins)))
 ```
 
-Arrow data (requires nanoarrow):
+Objects from the arrow and polars packages can be viewed directly:
 
 ```r
 jdv::jdv_view(arrow::as_arrow_table(penguins))
@@ -66,11 +68,12 @@ Other Arrow sources can be passed as a nanoarrow array stream:
 jdv::jdv_view(nanoarrow::as_nanoarrow_array_stream(x))
 ```
 
-Alternatively, run `jdv::jdv_connect()` and pick a variable in the resource
+On R 4.6 or newer, run `jdv::jdv_connect()` and pick a variable in the resource
 explorer on the page. Variables are listed without being evaluated, so promises
 and active bindings are left alone, and variables starting with a dot are hidden
-until you choose to show them. A variable opened this way follows reassignment
-on R 4.6 or newer. To turn the explorer off, set `options(jdv.resources = FALSE)`
+until you choose to show them. By default, grid and tree views opened from
+top-level variables follow reassignment. Nested values, object views, and Arrow
+streams do not. To turn the explorer off, set `options(jdv.resources = FALSE)`
 before connecting.
 
 See `?jdv_view` for the R interface.
@@ -83,7 +86,7 @@ host over a Unix domain socket, a Windows named pipe, or TCP, using JSON Lines;
 Arrow pages are sent as Arrow IPC. The protocol does not depend on R, so a
 producer written in another language can use the same host and viewer.
 
-A producer offers data in one of two ways:
+A producer can send tabular data in two ways:
 
 - **JSON grids** have a known row count. Either the grid is sent whole and the
   browser sorts and filters it, or the producer sorts and filters the data and
