@@ -114,14 +114,29 @@ jdv_source.default <- function(x, ...) {
 # the classes of other packages it calls their public dim(), names() or
 # length() methods, only when the package is already loaded and only where
 # the method returns metadata that the object stored when it was created.
-# Those calls are dispatched as usual, so the first-class check in
-# .jdv_source_foreign() keeps out subclasses defined elsewhere, but it does
-# not prove where a method comes from: an object that imitates one of these
-# classes, or a replaced method, can run other code.
+# Before calling one, .jdv_source_foreign() requires the first class to be
+# one of the package's own classes and, where the package gives its objects
+# a common base class, that base class too, so a subclass defined elsewhere
+# or an unrelated class of the same name is not mistaken for one. Looking up
+# the method can itself run code: S3 dispatch reads the global environment
+# first, and an active binding there named like a candidate method is
+# evaluated by the lookup. So the call is skipped, and the size left out,
+# when the global environment binds `<generic>.<class>` for any class of the
+# object or `default`, or when that cannot be checked. Past the global
+# environment, dispatch skips the attached environments and goes to the
+# registered methods. The methods are still dispatched as usual, so this does
+# not prove where a method comes from: methods registered in place of the
+# package's, an object that imitates the class attribute exactly, and the
+# methods that the package's method calls in turn (such as names.Schema()
+# from names.Dataset()) can still run other code.
 
 # The tabular classes of other packages that jdv_source() opens as grids.
 # `classes` are the classes with a jdv_source() method and `also` are the
-# package's own subclasses of them. `stored_dim` returns rows and columns,
+# package's own subclasses of them. `requires`, if given, is a class that the
+# package's objects of these classes always inherit. `generic` is the generic
+# that `stored_dim` or `stored_length` calls on the object, whose candidate
+# methods are checked first; an entry that calls a method must name it, since
+# an entry without one is not checked. `stored_dim` returns rows and columns,
 # where the rows may be NA when the object does not store them, and
 # `stored_length` returns the length of a column-like object. Each comment
 # says why the value is stored rather than computed. An entry with neither
@@ -131,6 +146,8 @@ jdv_source.default <- function(x, ...) {
     package = "arrow",
     classes = c("Table", "RecordBatch"),
     kind = "table",
+    requires = "ArrowObject",
+    generic = "dim",
     # A Table or RecordBatch is materialized: dim() returns the row and
     # column counts held by the C++ object.
     stored_dim = function(x) dim(x)
@@ -140,25 +157,43 @@ jdv_source.default <- function(x, ...) {
     classes = "RecordBatchReader",
     also = "RecordBatchStreamReader",
     kind = "table",
+    requires = "ArrowObject",
+    generic = "dim",
     # A reader holds its schema from when it was created, and dim() returns
     # NA rows and the length of that schema without reading a batch.
     stored_dim = function(x) dim(x)
   ),
   list(
     package = "arrow",
-    classes = c("Dataset", "arrow_dplyr_query"),
+    classes = "Dataset",
     also = c("FileSystemDataset", "InMemoryDataset", "UnionDataset"),
     kind = "table",
-    # A dataset and a query already hold the schema they report: a dataset
-    # has the schema that open_dataset() discovered or was given, and each
-    # dplyr verb records its result columns in `selected_columns`. names()
-    # returns names(x$schema) for a dataset and names(x$selected_columns) for
-    # a query, so counting the columns reads only what was stored when the
-    # object was made.
+    requires = "ArrowObject",
+    generic = "names",
+    # A dataset already holds the schema that open_dataset() discovered or
+    # was given, and names() returns names(x$schema), so counting the columns
+    # reads only what was stored when the object was made.
     #
-    # TODO: Use dim() once it no longer runs a scan or a query to count the
-    # rows of a dataset or a query (https://github.com/apache/arrow/issues/55969).
-    # Until then the rows are unknown.
+    # TODO: Use dim() once it no longer runs a scan to count the rows of a
+    # dataset (https://github.com/apache/arrow/issues/55969). Until then the
+    # rows are unknown.
+    stored_dim = function(x) c(NA, length(names(x)))
+  ),
+  list(
+    package = "arrow",
+    # A query is an S3 list, not an R6 object, so it has no base class to
+    # require.
+    classes = "arrow_dplyr_query",
+    kind = "table",
+    generic = "names",
+    # Each dplyr verb records the result columns of a query in
+    # `selected_columns`, and names() returns names(x$selected_columns), so
+    # counting the columns reads only what was stored when the query was
+    # made.
+    #
+    # TODO: Use dim() once it no longer runs the query to count its rows
+    # (https://github.com/apache/arrow/issues/55969). Until then the rows are
+    # unknown.
     stored_dim = function(x) c(NA, length(names(x)))
   ),
   list(
@@ -171,6 +206,8 @@ jdv_source.default <- function(x, ...) {
     package = "polars",
     classes = "polars_data_frame",
     kind = "table",
+    requires = "polars_object",
+    generic = "dim",
     # A DataFrame is materialized: dim() returns its stored height and width.
     stored_dim = function(x) dim(x)
   ),
@@ -192,6 +229,8 @@ jdv_source.default <- function(x, ...) {
     package = "polars",
     classes = "polars_series",
     kind = "value",
+    requires = "polars_object",
+    generic = "length",
     # A Series is materialized: length() returns its stored length.
     stored_length = function(x) length(x)
   )
@@ -199,15 +238,18 @@ jdv_source.default <- function(x, ...) {
 
 # The entry of .jdv_source_foreign_tables for `info`, or NULL. Recognizing an
 # object calls nothing. An entry whose methods are called matches only the
-# package's own classes as the first class, so a subclass defined elsewhere
-# cannot put its own method in their place; an entry described by class
-# alone also matches subclasses. A package that is not loaded is never
-# loaded for this.
+# package's own classes as the first class, and only when the object also
+# inherits the entry's base class, so a subclass defined elsewhere cannot put
+# its own method in their place and an unrelated class of the same name is
+# not taken for one; an entry described by class alone also matches
+# subclasses. A package that is not loaded is never loaded for this.
 .jdv_source_foreign <- function(info) {
   for (entry in .jdv_source_foreign_tables) {
     calls <- !is.null(entry$stored_dim) || !is.null(entry$stored_length)
     matched <- if (calls) {
-      length(info$class) && info$class[[1L]] %in% c(entry$classes, entry$also)
+      length(info$class) &&
+        info$class[[1L]] %in% c(entry$classes, entry$also) &&
+        (is.null(entry$requires) || entry$requires %in% info$class)
     } else {
       any(entry$classes %in% info$class)
     }
@@ -216,6 +258,30 @@ jdv_source.default <- function(x, ...) {
     }
   }
   NULL
+}
+
+# Whether looking up a method of `generic` for an object of `classes` could
+# evaluate a binding in the global environment, which S3 dispatch reads
+# before the package's registered methods: TRUE when the global environment
+# binds `<generic>.<class>` for any of the classes or `default`, or when that
+# cannot be checked, for example for a name too long to be a variable name.
+# exists() does not evaluate the binding it finds. Dispatch skips the
+# attached environments after the global environment, and the S3 registry is
+# not checked.
+.jdv_source_method_bound <- function(generic, classes) {
+  tryCatch(
+    {
+      candidates <- paste0(generic, ".", c(classes, "default"))
+      any(vapply(
+        candidates,
+        exists,
+        logical(1L),
+        envir = globalenv(),
+        inherits = FALSE
+      ))
+    },
+    error = function(error) TRUE
+  )
 }
 
 # Plain non-negative whole numbers as doubles, or NULL. With
@@ -294,6 +360,14 @@ jdv_source.default <- function(x, ...) {
   entry <- .jdv_source_foreign(info)
   if (is.null(entry)) {
     return(NULL)
+  }
+  # The object is still listed as a table of its package, without a size,
+  # when its method cannot be looked up safely.
+  if (
+    !is.null(entry$generic) &&
+      .jdv_source_method_bound(entry$generic, info$class)
+  ) {
+    return(list(kind = entry$kind, dim = NULL, length = NULL, foreign = TRUE))
   }
   dims <- if (!is.null(entry$stored_dim)) {
     tryCatch(

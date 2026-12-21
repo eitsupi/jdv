@@ -249,3 +249,180 @@ test_that("listing an Arrow reader does not consume it", {
   expect_false(is.null(batch))
   expect_identical(batch$num_rows, 3L)
 })
+
+# Bind `names` in the global environment as active bindings that count how
+# often they are evaluated, and remove them when the calling test ends.
+shape_bind_counting <- function(names, .env = parent.frame()) {
+  for (name in names) {
+    if (exists(name, envir = globalenv(), inherits = FALSE)) {
+      skip(paste("The global environment already binds", name))
+    }
+  }
+  counter <- new.env()
+  for (name in names) {
+    assign(name, 0L, envir = counter)
+    makeActiveBinding(
+      name,
+      local({
+        key <- name
+        function() {
+          assign(key, get(key, envir = counter) + 1L, envir = counter)
+          stop("evaluated")
+        }
+      }),
+      globalenv()
+    )
+  }
+  withr::defer(
+    suppressWarnings(rm(list = names, envir = globalenv())),
+    envir = .env
+  )
+  counter
+}
+
+test_that("an unrelated class named like an Arrow class is not called", {
+  skip_if_not_installed("arrow")
+  loadNamespace("arrow")
+  read <- 0L
+  fake <- new.env()
+  makeActiveBinding(
+    "schema",
+    function() {
+      read <<- read + 1L
+      NULL
+    },
+    fake
+  )
+  class(fake) <- c("Dataset", "R6")
+  expect_null(.jdv_source_listing_shape(fake))
+  class(fake) <- c("Table", "R6")
+  expect_null(.jdv_source_listing_shape(fake))
+  expect_identical(read, 0L)
+})
+
+test_that("an unrelated class named like a Polars class is not called", {
+  skip_if_not_installed("polars")
+  loadNamespace("polars")
+  expect_null(.jdv_source_listing_shape(structure(
+    list(),
+    class = "polars_data_frame"
+  )))
+  expect_null(.jdv_source_listing_shape(structure(
+    list(),
+    class = "polars_series"
+  )))
+})
+
+test_that("a method bound in the global environment is not looked up", {
+  skip_if_not_installed("arrow")
+  table <- arrow::arrow_table(x = 1:3, y = 4:6)
+  # A later class and `default` are candidates as well as the first class.
+  for (name in c("dim.Table", "dim.ArrowObject", "dim.default")) {
+    counter <- shape_bind_counting(name)
+    shape <- .jdv_source_listing_shape(table)
+    expect_identical(shape$kind, "table")
+    expect_true(shape$foreign)
+    expect_null(shape$dim)
+    expect_identical(shape_counts(counter), setNames(0L, name))
+    suppressWarnings(rm(list = name, envir = globalenv()))
+  }
+  # The binding is evaluated by a lookup that is not skipped.
+  counter <- shape_bind_counting("dim.Table")
+  try(dim(table), silent = TRUE)
+  expect_identical(shape_counts(counter), c(dim.Table = 1L))
+})
+
+test_that("only the generic that is called is checked", {
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("dplyr")
+  counter <- shape_bind_counting(c("dim.Dataset", "dim.arrow_dplyr_query"))
+  dir <- withr::local_tempdir()
+  arrow::write_dataset(data.frame(x = 1:3), dir)
+  dataset <- arrow::open_dataset(dir)
+  expect_identical(.jdv_source_listing_shape(dataset)$dim, c(NA, 1))
+  query <- dplyr::filter(arrow::arrow_table(x = 1:3, y = 4:6), x > 1)
+  expect_identical(.jdv_source_listing_shape(query)$dim, c(NA, 2))
+  expect_identical(
+    shape_counts(counter),
+    c(dim.Dataset = 0L, dim.arrow_dplyr_query = 0L)
+  )
+  shadowed <- shape_bind_counting(c(
+    "names.FileSystemDataset",
+    "names.arrow_dplyr_query"
+  ))
+  expect_null(.jdv_source_listing_shape(dataset)$dim)
+  expect_null(.jdv_source_listing_shape(query)$dim)
+  expect_true(.jdv_source_listing_shape(query)$foreign)
+  expect_identical(
+    shape_counts(shadowed),
+    c(names.FileSystemDataset = 0L, names.arrow_dplyr_query = 0L)
+  )
+})
+
+test_that("a Polars method bound in the global environment is not looked up", {
+  skip_if_not_installed("polars")
+  df <- polars::pl$DataFrame(x = 1:3)
+  series <- df$get_column("x")
+  counter <- shape_bind_counting(c("dim.polars_object", "length.polars_series"))
+  expect_null(.jdv_source_listing_shape(df)$dim)
+  expect_identical(.jdv_source_listing_shape(df)$kind, "table")
+  expect_null(.jdv_source_listing_shape(series)$length)
+  expect_identical(.jdv_source_listing_shape(series)$kind, "value")
+  expect_identical(
+    shape_counts(counter),
+    c(dim.polars_object = 0L, length.polars_series = 0L)
+  )
+})
+
+test_that("an entry that calls a method names the generic it calls", {
+  for (entry in .jdv_source_foreign_tables) {
+    calls <- !is.null(entry$stored_dim) || !is.null(entry$stored_length)
+    expect_identical(!is.null(entry$generic), calls, info = entry$classes)
+  }
+})
+
+test_that("a plain function bound in the global environment is not called", {
+  skip_if_not_installed("arrow")
+  if (exists("dim.Table", envir = globalenv(), inherits = FALSE)) {
+    skip("The global environment already binds dim.Table")
+  }
+  table <- arrow::arrow_table(x = 1:3)
+  called <- 0L
+  assign(
+    "dim.Table",
+    function(x) {
+      called <<- called + 1L
+      c(1L, 1L)
+    },
+    envir = globalenv()
+  )
+  withr::defer(rm("dim.Table", envir = globalenv()))
+  shape <- .jdv_source_listing_shape(table)
+  expect_identical(shape$kind, "table")
+  expect_null(shape$dim)
+  expect_identical(called, 0L)
+})
+
+test_that("a method that cannot be checked is not looked up", {
+  skip_if_not_installed("arrow")
+  table <- arrow::arrow_table(x = 1:3)
+  # Too long for a variable name, so exists() fails on it.
+  class(table) <- c(class(table), strrep("a", 10001L))
+  shape <- .jdv_source_listing_shape(table)
+  expect_identical(shape$kind, "table")
+  expect_null(shape$dim)
+})
+
+test_that("the resource tree lists a table with a bound method as a leaf", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
+  skip_if_not_installed("arrow")
+  res_session()
+  res_assign(jdvres_bound_table = arrow::arrow_table(x = 1:3))
+  counter <- shape_bind_counting("dim.Table")
+  item <- res_by_label()[["jdvres_bound_table"]]
+  expect_identical(item$kind, "table")
+  expect_false(item$has_children)
+  expect_identical(item$summary, "Table/ArrowTabular/ArrowObject/R6")
+  expect_null(item$dim)
+  expect_identical(shape_counts(counter), c(dim.Table = 0L))
+})

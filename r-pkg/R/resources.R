@@ -8,8 +8,9 @@
 # through .jdv_tree_binding_read() or, for the subscription scan, the C
 # fingerprint routines, which never evaluate a promise or an active binding.
 # Listing calls no jdv_source() method and no user-visible S3 generic, except
-# the dim(), names() or length() method of a known table of another package
-# (see .jdv_source_foreign()).
+# the dim(), names() or length() method of a known table of another package,
+# which is skipped when the global environment binds a candidate method (see
+# .jdv_source_foreign() and .jdv_source_method_bound()).
 
 .jdv_resource_id_limit <- 16384L
 .jdv_resource_page_limit <- 500L
