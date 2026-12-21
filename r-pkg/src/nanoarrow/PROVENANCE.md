@@ -1,6 +1,6 @@
 # nanoarrow C bundle provenance
 
-Source: Apache Arrow nanoarrow revision `ea215b000788ec2e94fc88bad5249290c94b01cd` from the supplied upstream checkout.
+Source: Apache Arrow nanoarrow revision `cccc888f60cb834a820e37b8d2371c089c889f5b` from the supplied upstream checkout.
 Namespace: `JdvNanoarrow_` (the trailing underscore is intentional).
 
 Generation command (run from the repository root):

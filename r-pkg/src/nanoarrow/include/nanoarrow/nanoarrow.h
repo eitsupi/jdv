@@ -21,7 +21,7 @@
 #define NANOARROW_VERSION_MAJOR 0
 #define NANOARROW_VERSION_MINOR 10
 #define NANOARROW_VERSION_PATCH 0
-#define NANOARROW_VERSION "0.10.0-SNAPSHOT"
+#define NANOARROW_VERSION "0.10.0"
 
 #define NANOARROW_VERSION_INT                                        \
   (NANOARROW_VERSION_MAJOR * 10000 + NANOARROW_VERSION_MINOR * 100 + \
@@ -304,7 +304,7 @@ static inline void ArrowErrorSetString(struct ArrowError* error, const char* src
     memcpy(error->message, src, sizeof(error->message) - 1);
     error->message[sizeof(error->message) - 1] = '\0';
   } else {
-    memcpy(error->message, src, src_len);
+    memcpy(error->message, src, (size_t)src_len);
     error->message[src_len] = '\0';
   }
 }
@@ -365,6 +365,30 @@ static inline void ArrowErrorSetString(struct ArrowError* error, const char* src
 #define NANOARROW_ASSERT_OK(EXPR) (void)(EXPR)
 #define NANOARROW_DCHECK(EXPR)
 #endif
+
+// Returns nonzero if x is a valid (non-negative) size_t value on this platform
+static inline int _ArrowInt64FitsInSizeT(int64_t x) {
+#if SIZE_MAX < INT64_MAX
+  return x >= 0 && x <= (int64_t)SIZE_MAX;
+#else
+  return x >= 0;
+#endif
+}
+
+// Convert a size or offset known to fit in size_t (e.g., the size of an existing
+// in-memory allocation). Checked in debug builds only.
+static inline size_t _ArrowInt64ToSizeT(int64_t x) {
+  NANOARROW_DCHECK(_ArrowInt64FitsInSizeT(x));
+  return (size_t)x;
+}
+
+static inline void ArrowSchemaSetNullability(struct ArrowSchema* schema, char nullable) {
+  if (nullable) {
+    schema->flags |= ARROW_FLAG_NULLABLE;
+  } else {
+    schema->flags &= ~((int64_t)ARROW_FLAG_NULLABLE);
+  }
+}
 
 static inline void ArrowSchemaMove(struct ArrowSchema* src, struct ArrowSchema* dst) {
   NANOARROW_DCHECK(src != NULL);
@@ -640,6 +664,9 @@ enum ArrowValidationLevel {
 
   /// \brief Validate all buffer sizes and all buffer content. This is useful in the
   /// context of untrusted input or input that may have been corrupted in transit.
+  /// This includes checking that every non-null string, large string and string view
+  /// value is valid UTF-8 and that every non-null binary view or string view refers
+  /// to bytes within its variadic buffer.
   NANOARROW_VALIDATION_LEVEL_FULL = 3
 };
 
@@ -753,17 +780,63 @@ struct ArrowBufferView {
   int64_t size_bytes;
 };
 
+// Read element i of a buffer that is not necessarily aligned to the element size.
+// Indexing the buffer as an array of byte arrays (instead of computing
+// i * sizeof(value)) avoids an extra multiplication in clang's inlining cost model,
+// so callers like ArrowArrayViewGetIntUnsafe() are still inlined.
 static inline int32_t ArrowBufferViewGetInt32Unsafe(const struct ArrowBufferView* view,
                                                     int64_t i) {
   int32_t value;
-  memcpy(&value, view->data.as_uint8 + i * sizeof(int32_t), sizeof(value));
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
   return value;
 }
 
 static inline int64_t ArrowBufferViewGetInt64Unsafe(const struct ArrowBufferView* view,
                                                     int64_t i) {
   int64_t value;
-  memcpy(&value, view->data.as_uint8 + i * sizeof(int64_t), sizeof(value));
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
+  return value;
+}
+
+static inline int16_t ArrowBufferViewGetInt16Unsafe(const struct ArrowBufferView* view,
+                                                    int64_t i) {
+  int16_t value;
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
+  return value;
+}
+
+static inline uint16_t ArrowBufferViewGetUInt16Unsafe(const struct ArrowBufferView* view,
+                                                      int64_t i) {
+  uint16_t value;
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
+  return value;
+}
+
+static inline uint32_t ArrowBufferViewGetUInt32Unsafe(const struct ArrowBufferView* view,
+                                                      int64_t i) {
+  uint32_t value;
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
+  return value;
+}
+
+static inline uint64_t ArrowBufferViewGetUInt64Unsafe(const struct ArrowBufferView* view,
+                                                      int64_t i) {
+  uint64_t value;
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
+  return value;
+}
+
+static inline float ArrowBufferViewGetFloatUnsafe(const struct ArrowBufferView* view,
+                                                  int64_t i) {
+  float value;
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
+  return value;
+}
+
+static inline double ArrowBufferViewGetDoubleUnsafe(const struct ArrowBufferView* view,
+                                                    int64_t i) {
+  double value;
+  memcpy(&value, ((const uint8_t (*)[sizeof(value)])view->data.data)[i], sizeof(value));
   return value;
 }
 
@@ -842,7 +915,7 @@ struct ArrowLayout {
 ///
 /// This data structure provides access to the values contained within
 /// an ArrowArray with fields provided in a more readily-extractible
-/// form. You can re-use an ArrowArrayView for multiple ArrowArrays
+/// form. You can reuse an ArrowArrayView for multiple ArrowArrays
 /// with the same storage type, use it to represent a hypothetical
 /// ArrowArray that does not exist yet, or use it to validate the buffers
 /// of a future ArrowArray.
@@ -1658,6 +1731,12 @@ NANOARROW_DLL ArrowErrorCode ArrowSchemaSetFormat(struct ArrowSchema* schema,
 /// ArrowSchemaDeepCopy().
 NANOARROW_DLL ArrowErrorCode ArrowSchemaSetName(struct ArrowSchema* schema,
                                                 const char* name);
+
+/// \brief Set whether a schema allows null values
+///
+/// Set ARROW_FLAG_NULLABLE when nullable is nonzero and clear it otherwise.
+/// Other flags and the nullability of children and dictionary values are preserved.
+static inline void ArrowSchemaSetNullability(struct ArrowSchema* schema, char nullable);
 
 /// \brief Copy metadata into schema->metadata
 ///
@@ -2625,6 +2704,13 @@ static inline int64_t ArrowResolveChunk16(int16_t index, const int16_t* offsets,
   return lo;
 }
 
+// Return whether a buffer contains the entire range [offset, offset + length).
+static inline int _ArrowBufferRangeIsValid(int64_t size_bytes, int64_t offset,
+                                           int64_t length) {
+  return offset >= 0 && length >= 0 && offset <= size_bytes &&
+         length <= size_bytes - offset;
+}
+
 static inline int64_t _ArrowGrowByFactor(int64_t current_capacity, int64_t new_capacity) {
   int64_t doubled_capacity = current_capacity * 2;
   if (doubled_capacity > new_capacity) {
@@ -2650,14 +2736,16 @@ static inline uint16_t ArrowFloatToHalfFloat(float value) {
 
   if (exp == 0) {
     res = 0;
+    fc = 0;
   } else if (exp == 0xff) {
     res = 0x1f;
   } else if (res > 0x1e) {
     res = 0x1f;
     fc = 0;
   } else if (res < 0x01) {
+    // Restore the implicit leading bit and shift for a subnormal exponent.
+    fc = res < -9 ? 0 : (uint16_t)((fc | 0x400) >> (1 - res));
     res = 0;
-    fc = 0;
   }
 
   return (uint16_t)((sn << 15) | (uint16_t)(res << 10) | fc);
@@ -2673,6 +2761,15 @@ static inline float ArrowHalfFloatToFloat(uint16_t value) {
 
   if (exp == 0) {
     res = 0;
+    if (fc != 0) {
+      // Normalize the subnormal significand before rebiasing its exponent.
+      res = 127 - 14;
+      while ((fc & 0x400) == 0) {
+        fc <<= 1;
+        res--;
+      }
+      fc &= 0x3ff;
+    }
   } else if (exp == 0x1f) {
     res = 0xff;
   }
@@ -2769,7 +2866,7 @@ static inline void ArrowBufferAppendUnsafe(struct ArrowBuffer* buffer, const voi
                                            int64_t size_bytes) {
   if (size_bytes > 0) {
     NANOARROW_DCHECK(buffer->data != NULL);
-    memcpy(buffer->data + buffer->size_bytes, data, size_bytes);
+    memcpy(buffer->data + buffer->size_bytes, data, _ArrowInt64ToSizeT(size_bytes));
     buffer->size_bytes += size_bytes;
   }
 }
@@ -2851,7 +2948,7 @@ static inline ArrowErrorCode ArrowBufferAppendFill(struct ArrowBuffer* buffer,
   NANOARROW_RETURN_NOT_OK(ArrowBufferReserve(buffer, size_bytes));
 
   NANOARROW_DCHECK(buffer->data != NULL);  // To help clang-tidy
-  memset(buffer->data + buffer->size_bytes, value, size_bytes);
+  memset(buffer->data + buffer->size_bytes, value, _ArrowInt64ToSizeT(size_bytes));
   buffer->size_bytes += size_bytes;
 
   return NANOARROW_OK;
@@ -3313,6 +3410,7 @@ static inline void ArrowBitmapReset(struct ArrowBitmap* bitmap) {
 #include <errno.h>
 #include <float.h>
 #include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -3493,13 +3591,11 @@ static inline ArrowErrorCode ArrowArrayShrinkToFit(struct ArrowArray* array) {
 static inline ArrowErrorCode _ArrowArrayAppendBits(struct ArrowArray* array,
                                                    int64_t buffer_i, uint8_t value,
                                                    int64_t n) {
-  struct ArrowArrayPrivateData* private_data =
-      (struct ArrowArrayPrivateData*)array->private_data;
   struct ArrowBuffer* buffer = ArrowArrayBuffer(array, buffer_i);
-  int64_t bytes_required =
-      _ArrowRoundUpToMultipleOf8(private_data->layout.element_size_bits[buffer_i] *
-                                 (array->length + 1)) /
-      8;
+  if (n < 0 || array->length > INT64_MAX - n) {
+    return EINVAL;
+  }
+  int64_t bytes_required = _ArrowBytesForBits(array->length + n);
   if (bytes_required > buffer->size_bytes) {
     NANOARROW_RETURN_NOT_OK(
         ArrowBufferAppendFill(buffer, 0, bytes_required - buffer->size_bytes));
@@ -3516,6 +3612,19 @@ static inline ArrowErrorCode _ArrowArrayAppendEmptyInternal(struct ArrowArray* a
 
   if (n == 0) {
     return NANOARROW_OK;
+  }
+
+  if (n < 0 || array->length > INT64_MAX - n) {
+    return EINVAL;
+  }
+
+  // Check that the size of each fixed-width buffer won't overflow
+  for (int i = 0; i < NANOARROW_MAX_FIXED_BUFFERS; i++) {
+    int64_t size_bytes = private_data->layout.element_size_bits[i] / 8;
+    if (size_bytes > 0 &&
+        n > (INT64_MAX - ArrowArrayBuffer(array, i)->size_bytes) / size_bytes) {
+      return EINVAL;
+    }
   }
 
   // Some type-specific handling
@@ -3561,6 +3670,9 @@ static inline ArrowErrorCode _ArrowArrayAppendEmptyInternal(struct ArrowArray* a
     }
 
     case NANOARROW_TYPE_FIXED_SIZE_LIST:
+      if (private_data->layout.child_size_elements > INT64_MAX / n) {
+        return EINVAL;
+      }
       NANOARROW_RETURN_NOT_OK(ArrowArrayAppendEmpty(
           array->children[0], n * private_data->layout.child_size_elements));
       break;
@@ -3886,7 +3998,8 @@ static inline ArrowErrorCode ArrowArrayAppendBytes(struct ArrowArray* array,
 
     if (value.size_bytes <= NANOARROW_BINARY_VIEW_INLINE_SIZE) {
       if (value.size_bytes > 0) {
-        memcpy(bvt.inlined.data, value.data.as_char, value.size_bytes);
+        memcpy(bvt.inlined.data, value.data.as_char,
+               _ArrowInt64ToSizeT(value.size_bytes));
       }
       memset(bvt.inlined.data + bvt.inlined.size, 0,
              NANOARROW_BINARY_VIEW_INLINE_SIZE - bvt.inlined.size);
@@ -4401,7 +4514,8 @@ static inline int64_t ArrowArrayViewUnionChildOffset(
     const struct ArrowArrayView* array_view, int64_t i) {
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_DENSE_UNION:
-      return array_view->buffer_views[1].data.as_int32[array_view->offset + i];
+      return ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
+                                           array_view->offset + i);
     case NANOARROW_TYPE_SPARSE_UNION:
       return array_view->offset + i;
     default:
@@ -4415,10 +4529,10 @@ static inline int64_t ArrowArrayViewListChildOffset(
     case NANOARROW_TYPE_LIST:
     case NANOARROW_TYPE_MAP:
     case NANOARROW_TYPE_LIST_VIEW:
-      return array_view->buffer_views[1].data.as_int32[i];
+      return ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1], i);
     case NANOARROW_TYPE_LARGE_LIST:
     case NANOARROW_TYPE_LARGE_LIST_VIEW:
-      return array_view->buffer_views[1].data.as_int64[i];
+      return ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1], i);
     default:
       return -1;
   }
@@ -4426,15 +4540,24 @@ static inline int64_t ArrowArrayViewListChildOffset(
 
 static struct ArrowBufferView ArrowArrayViewGetBytesFromViewArrayUnsafe(
     const struct ArrowArrayView* array_view, int64_t i) {
-  const union ArrowBinaryView* bv = &array_view->buffer_views[1].data.as_binary_view[i];
-  struct ArrowBufferView out = {{NULL}, bv->inlined.size};
-  if (bv->inlined.size <= NANOARROW_BINARY_VIEW_INLINE_SIZE) {
-    out.data.as_uint8 = bv->inlined.data;
+  const uint8_t* bv_data =
+      array_view->buffer_views[1].data.as_uint8 + i * sizeof(union ArrowBinaryView);
+  // Copy only the size first, so inlined values do not load the whole view
+  int32_t size;
+  memcpy(&size, bv_data, sizeof(size));
+  struct ArrowBufferView out = {{NULL}, size};
+  if (size <= NANOARROW_BINARY_VIEW_INLINE_SIZE) {
+    out.data.as_uint8 = bv_data + offsetof(struct ArrowBinaryViewInlined, data);
     return out;
   }
 
-  out.data.data = array_view->variadic_buffers[bv->ref.buffer_index];
-  out.data.as_uint8 += bv->ref.offset;
+  int32_t buffer_index;
+  int32_t offset;
+  memcpy(&buffer_index, bv_data + offsetof(struct ArrowBinaryViewRef, buffer_index),
+         sizeof(buffer_index));
+  memcpy(&offset, bv_data + offsetof(struct ArrowBinaryViewRef, offset), sizeof(offset));
+  out.data.data = array_view->variadic_buffers[buffer_index];
+  out.data.as_uint8 += offset;
   return out;
 }
 
@@ -4444,28 +4567,28 @@ static inline int64_t ArrowArrayViewGetIntUnsafe(const struct ArrowArrayView* ar
   i += array_view->offset;
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_INT64:
-      return data_view->data.as_int64[i];
+      return ArrowBufferViewGetInt64Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT64:
-      return data_view->data.as_uint64[i];
+      return ArrowBufferViewGetUInt64Unsafe(data_view, i);
     case NANOARROW_TYPE_INTERVAL_MONTHS:
     case NANOARROW_TYPE_INT32:
-      return data_view->data.as_int32[i];
+      return ArrowBufferViewGetInt32Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT32:
-      return data_view->data.as_uint32[i];
+      return ArrowBufferViewGetUInt32Unsafe(data_view, i);
     case NANOARROW_TYPE_INT16:
-      return data_view->data.as_int16[i];
+      return ArrowBufferViewGetInt16Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT16:
-      return data_view->data.as_uint16[i];
+      return ArrowBufferViewGetUInt16Unsafe(data_view, i);
     case NANOARROW_TYPE_INT8:
       return data_view->data.as_int8[i];
     case NANOARROW_TYPE_UINT8:
       return data_view->data.as_uint8[i];
     case NANOARROW_TYPE_DOUBLE:
-      return (int64_t)data_view->data.as_double[i];
+      return (int64_t)ArrowBufferViewGetDoubleUnsafe(data_view, i);
     case NANOARROW_TYPE_FLOAT:
-      return (int64_t)data_view->data.as_float[i];
+      return (int64_t)ArrowBufferViewGetFloatUnsafe(data_view, i);
     case NANOARROW_TYPE_HALF_FLOAT:
-      return (int64_t)ArrowHalfFloatToFloat(data_view->data.as_uint16[i]);
+      return (int64_t)ArrowHalfFloatToFloat(ArrowBufferViewGetUInt16Unsafe(data_view, i));
     case NANOARROW_TYPE_BOOL:
       return ArrowBitGet(data_view->data.as_uint8, i);
     default:
@@ -4479,28 +4602,29 @@ static inline uint64_t ArrowArrayViewGetUIntUnsafe(
   const struct ArrowBufferView* data_view = &array_view->buffer_views[1];
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_INT64:
-      return data_view->data.as_int64[i];
+      return ArrowBufferViewGetInt64Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT64:
-      return data_view->data.as_uint64[i];
+      return ArrowBufferViewGetUInt64Unsafe(data_view, i);
     case NANOARROW_TYPE_INTERVAL_MONTHS:
     case NANOARROW_TYPE_INT32:
-      return data_view->data.as_int32[i];
+      return ArrowBufferViewGetInt32Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT32:
-      return data_view->data.as_uint32[i];
+      return ArrowBufferViewGetUInt32Unsafe(data_view, i);
     case NANOARROW_TYPE_INT16:
-      return data_view->data.as_int16[i];
+      return ArrowBufferViewGetInt16Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT16:
-      return data_view->data.as_uint16[i];
+      return ArrowBufferViewGetUInt16Unsafe(data_view, i);
     case NANOARROW_TYPE_INT8:
       return data_view->data.as_int8[i];
     case NANOARROW_TYPE_UINT8:
       return data_view->data.as_uint8[i];
     case NANOARROW_TYPE_DOUBLE:
-      return (uint64_t)data_view->data.as_double[i];
+      return (uint64_t)ArrowBufferViewGetDoubleUnsafe(data_view, i);
     case NANOARROW_TYPE_FLOAT:
-      return (uint64_t)data_view->data.as_float[i];
+      return (uint64_t)ArrowBufferViewGetFloatUnsafe(data_view, i);
     case NANOARROW_TYPE_HALF_FLOAT:
-      return (uint64_t)ArrowHalfFloatToFloat(data_view->data.as_uint16[i]);
+      return (uint64_t)ArrowHalfFloatToFloat(
+          ArrowBufferViewGetUInt16Unsafe(data_view, i));
     case NANOARROW_TYPE_BOOL:
       return ArrowBitGet(data_view->data.as_uint8, i);
     default:
@@ -4514,27 +4638,27 @@ static inline double ArrowArrayViewGetDoubleUnsafe(
   const struct ArrowBufferView* data_view = &array_view->buffer_views[1];
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_INT64:
-      return (double)data_view->data.as_int64[i];
+      return (double)ArrowBufferViewGetInt64Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT64:
-      return (double)data_view->data.as_uint64[i];
+      return (double)ArrowBufferViewGetUInt64Unsafe(data_view, i);
     case NANOARROW_TYPE_INT32:
-      return data_view->data.as_int32[i];
+      return ArrowBufferViewGetInt32Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT32:
-      return data_view->data.as_uint32[i];
+      return ArrowBufferViewGetUInt32Unsafe(data_view, i);
     case NANOARROW_TYPE_INT16:
-      return data_view->data.as_int16[i];
+      return ArrowBufferViewGetInt16Unsafe(data_view, i);
     case NANOARROW_TYPE_UINT16:
-      return data_view->data.as_uint16[i];
+      return ArrowBufferViewGetUInt16Unsafe(data_view, i);
     case NANOARROW_TYPE_INT8:
       return data_view->data.as_int8[i];
     case NANOARROW_TYPE_UINT8:
       return data_view->data.as_uint8[i];
     case NANOARROW_TYPE_DOUBLE:
-      return data_view->data.as_double[i];
+      return ArrowBufferViewGetDoubleUnsafe(data_view, i);
     case NANOARROW_TYPE_FLOAT:
-      return data_view->data.as_float[i];
+      return ArrowBufferViewGetFloatUnsafe(data_view, i);
     case NANOARROW_TYPE_HALF_FLOAT:
-      return ArrowHalfFloatToFloat(data_view->data.as_uint16[i]);
+      return ArrowHalfFloatToFloat(ArrowBufferViewGetUInt16Unsafe(data_view, i));
     case NANOARROW_TYPE_BOOL:
       return ArrowBitGet(data_view->data.as_uint8, i);
     default:
@@ -4552,15 +4676,15 @@ static inline struct ArrowStringView ArrowArrayViewGetStringUnsafe(
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_STRING:
     case NANOARROW_TYPE_BINARY:
-      view.data = data_view + offsets_view->data.as_int32[i];
-      view.size_bytes =
-          (int64_t)offsets_view->data.as_int32[i + 1] - offsets_view->data.as_int32[i];
+      view.data = data_view + ArrowBufferViewGetInt32Unsafe(offsets_view, i);
+      view.size_bytes = (int64_t)ArrowBufferViewGetInt32Unsafe(offsets_view, i + 1) -
+                        ArrowBufferViewGetInt32Unsafe(offsets_view, i);
       break;
     case NANOARROW_TYPE_LARGE_STRING:
     case NANOARROW_TYPE_LARGE_BINARY:
-      view.data = data_view + offsets_view->data.as_int64[i];
-      view.size_bytes =
-          offsets_view->data.as_int64[i + 1] - offsets_view->data.as_int64[i];
+      view.data = data_view + ArrowBufferViewGetInt64Unsafe(offsets_view, i);
+      view.size_bytes = ArrowBufferViewGetInt64Unsafe(offsets_view, i + 1) -
+                        ArrowBufferViewGetInt64Unsafe(offsets_view, i);
       break;
     case NANOARROW_TYPE_FIXED_SIZE_BINARY:
       view.size_bytes = array_view->layout.element_size_bits[1] / 8;
@@ -4593,15 +4717,15 @@ static inline struct ArrowBufferView ArrowArrayViewGetBytesUnsafe(
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_STRING:
     case NANOARROW_TYPE_BINARY:
-      view.size_bytes =
-          (int64_t)offsets_view->data.as_int32[i + 1] - offsets_view->data.as_int32[i];
-      view.data.as_uint8 = data_view + offsets_view->data.as_int32[i];
+      view.size_bytes = (int64_t)ArrowBufferViewGetInt32Unsafe(offsets_view, i + 1) -
+                        ArrowBufferViewGetInt32Unsafe(offsets_view, i);
+      view.data.as_uint8 = data_view + ArrowBufferViewGetInt32Unsafe(offsets_view, i);
       break;
     case NANOARROW_TYPE_LARGE_STRING:
     case NANOARROW_TYPE_LARGE_BINARY:
-      view.size_bytes =
-          offsets_view->data.as_int64[i + 1] - offsets_view->data.as_int64[i];
-      view.data.as_uint8 = data_view + offsets_view->data.as_int64[i];
+      view.size_bytes = ArrowBufferViewGetInt64Unsafe(offsets_view, i + 1) -
+                        ArrowBufferViewGetInt64Unsafe(offsets_view, i);
+      view.data.as_uint8 = data_view + ArrowBufferViewGetInt64Unsafe(offsets_view, i);
       break;
     case NANOARROW_TYPE_FIXED_SIZE_BINARY:
       view.size_bytes = array_view->layout.element_size_bits[1] / 8;
