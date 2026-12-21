@@ -259,7 +259,10 @@ test_that("a child opens as its own view without following the binding", {
   res_assign(jdvnest_open = list(df = mtcars, `odd name` = list(1)))
   page <- nest_expand("jdvnest_open")
   df <- res_child_of(page, "df")
-  opened <- res_rpc("resources/open", list(node = df$id, token = page$token))
+  opened <- res_rpc(
+    "resources/open",
+    list(node = df$id, token = page$token, track = TRUE)
+  )
   expect_null(opened$error)
   expect_identical(opened$result$title, "jdvnest_open$df")
   expect_identical(opened$result$kind, "grid")

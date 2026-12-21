@@ -518,7 +518,8 @@
     params$capabilities <- list(
       resources = TRUE,
       resource_changes = TRUE,
-      resource_tokens = TRUE
+      resource_tokens = TRUE,
+      resource_open_track = TRUE
     )
   }
   # Hosts that declared no object views keep receiving the hello they knew.

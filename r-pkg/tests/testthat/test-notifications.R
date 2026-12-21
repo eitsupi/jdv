@@ -55,7 +55,12 @@ test_that("an embedded session queues hello before the first view/open", {
   )
   expect_identical(
     unclass(hello$capabilities),
-    list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
+    list(
+      resources = TRUE,
+      resource_changes = TRUE,
+      resource_tokens = TRUE,
+      resource_open_track = TRUE
+    )
   )
   expect_identical(hello$producer$name, "jdv")
   expect_identical(

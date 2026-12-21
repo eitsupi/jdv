@@ -747,9 +747,17 @@
 .jdv_resources_open <- function(params) {
   params <- .jdv_resources_params(
     params,
-    c("node", "mode", "collation", "token", "display"),
+    c("node", "mode", "collation", "token", "display", "track"),
     "node"
   )
+  track <- params[["track"]]
+  if (
+    "track" %in% names(params) &&
+      !identical(track, TRUE) &&
+      !identical(track, FALSE)
+  ) {
+    query_error("invalid_request", "track must be a boolean.")
+  }
   resolved <- .jdv_resource_validate_item(
     .jdv_resource_token(params),
     params$node
@@ -794,7 +802,8 @@
   source <- .jdv_display_source(x, display)
   view <- .jdv_display_view(source, display)
   if (
-    !length(resolved$steps) &&
+    !identical(track, FALSE) &&
+      !length(resolved$steps) &&
       .jdv_track_supported() &&
       !is.null(.jdv_resource_utf8(name))
   ) {

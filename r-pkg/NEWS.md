@@ -1,5 +1,8 @@
 # jdv (development version)
 
+- Hosts can pass `track: false` to `resources/open` to open the current value
+  without following later assignments to the variable (#26).
+
 - Functions, symbols, calls, and formulas, and external pointers, weak
   references, and byte code without a class, now open as object views when
   the host has declared that it displays them. An object view shows a

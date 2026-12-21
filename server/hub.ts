@@ -180,6 +180,7 @@ interface ProducerSession {
   resources: boolean;
   resourceChanges: boolean;
   resourceTokens: boolean;
+  resourceOpenTrack: boolean;
   subscription: SubscriptionState;
   peer: ProtocolPeer;
   views: Map<string, ViewRecord>;
@@ -381,6 +382,20 @@ export class Hub {
       }
     }
     if (method === "resources/children" || method === "resources/open") {
+      if (method === "resources/open" && Object.hasOwn(params, "track")) {
+        if (!session.resourceOpenTrack || typeof params.track !== "boolean") {
+          client.send({
+            type: "error",
+            id: browserId,
+            session: session.id,
+            code: session.resourceOpenTrack ? "invalid_request" : "unsupported",
+            message: session.resourceOpenTrack
+              ? "track must be a boolean."
+              : "The producer does not support the track option.",
+          });
+          return;
+        }
+      }
       if (
         !session.resources || (!session.resourceTokens &&
           (Object.hasOwn(params, "token") || params.want_token === true))
@@ -977,6 +992,8 @@ export class Hub {
         params.capabilities.resources === true,
       resourceTokens: isObject(params.capabilities) &&
         params.capabilities.resource_tokens === true,
+      resourceOpenTrack: isObject(params.capabilities) &&
+        params.capabilities.resource_open_track === true,
       resourceChanges: isObject(params.capabilities) &&
         params.capabilities.resource_changes === true,
       subscription: {
@@ -2440,23 +2457,24 @@ function encodeBrowserBinary(
 }
 
 // The hello capabilities member is optional; when present it is an object whose
-// known members are Booleans (`resource_changes: true` also needs `resources:
-// true`). Unknown members are ignored.
+// known members are Booleans. Resource extensions require resources.
+// Unknown members are ignored.
 function validCapabilities(value: unknown): boolean {
   if (value === undefined) return true;
   if (!isObject(value)) return false;
   if (
     Object.hasOwn(value, "resources") && typeof value.resources !== "boolean"
   ) return false;
-  if (
-    Object.hasOwn(value, "resource_tokens") &&
-    (typeof value.resource_tokens !== "boolean" ||
-      (value.resource_tokens && value.resources !== true))
-  ) return false;
-  if (!Object.hasOwn(value, "resource_changes")) return true;
-  // Change notifications are an addition to the resource tree.
-  return typeof value.resource_changes === "boolean" &&
-    (value.resource_changes !== true || value.resources === true);
+  for (
+    const key of ["resource_tokens", "resource_changes", "resource_open_track"]
+  ) {
+    if (
+      Object.hasOwn(value, key) &&
+      (typeof value[key] !== "boolean" ||
+        (value[key] && value.resources !== true))
+    ) return false;
+  }
+  return true;
 }
 
 // A node id is a non-empty string of at most 16,384 UTF-8 bytes. The root is
