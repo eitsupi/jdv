@@ -625,15 +625,16 @@ SEXP C_jdv_binding_read(SEXP ref, SEXP name)
 /*
  * Fingerprints of global environment bindings for the resource tree
  * subscription. A binding whose root entry is decided by a few stored facts
- * gets a nonzero code and up to two numbers; a binding whose entry may
+ * gets a nonzero code and bounded metadata; a binding whose entry may
  * depend on anything else gets code 0 and must be described again. A
- * fingerprint holds numbers only, never a value, an element, an attribute or a
- * reference. Nothing is evaluated: promises and active bindings are only
+ * fingerprint holds numbers and encoded text, never a reference to the
+ * original value. Nothing is evaluated: promises and active bindings are only
  * classified, as in tree_binding_result().
  *
  * Codes: 1 unbound, 2 missing, 3 delayed, 4 active, 5 opaque (R before
  * 4.6.0); 0x100 + SEXPTYPE for a value without a class attribute, a dim
- * attribute or the S4 bit (`a` is the stored length); 0x200 for a list whose
+ * attribute or the S4 bit (`a` is the stored length, or scipen for closures
+ * with double defaults, and `key` encodes simple formals); 0x200 for a list whose
  * class is exactly "data.frame" (`a` is the column count, `b` the row count).
  * 0x1000 is added for a forced promise. The value codes exist only on R 4.6.0 and later, where a binding
  * can be read without evaluating it.
@@ -657,6 +658,12 @@ static int fingerprint_ascii_name(SEXP name)
     }
     return 1;
 }
+
+typedef struct {
+    SEXP keys;
+    R_xlen_t index;
+    int scipen;
+} fingerprint_context;
 
 #if JDV_HAS_R46_API
 /* Functions of the same type can have different displayed signatures. */
@@ -693,13 +700,78 @@ static double fingerprint_row_count(SEXP x)
     return count;
 }
 
-static int fingerprint_value(SEXP x, double *a, double *b)
+/*
+ * Encode simple formals exactly, without retaining the closure or walking
+ * its body. Each name ends at '=', followed by a type byte and fixed-width
+ * hex payload. The key is empty for zero formals and non-closures; the code
+ * distinguishes them. Keep eligibility in sync with .jdv_resource_signature().
+ * Native scalar bytes are sufficient within one R session. Bound both the
+ * walk and the key, falling back to signature generation on any doubt.
+ */
+static int fingerprint_closure(SEXP x, double *a,
+                               fingerprint_context *ctx)
+{
+    static const char hex[] = "0123456789abcdef";
+    char key[1024];
+    size_t used = 0;
+    int count = 0;
+    for (SEXP p = R_ClosureFormals(x); p != R_NilValue; p = CDR(p)) {
+        if (++count > 32 || TYPEOF(p) != LISTSXP || ANY_ATTRIB(p) ||
+            TYPEOF(TAG(p)) != SYMSXP) return FINGERPRINT_REBUILD;
+        SEXP name = PRINTNAME(TAG(p));
+        size_t n = LENGTH(name);
+        if (used + n + 2 + 2 * sizeof(double) > sizeof(key) ||
+            !fingerprint_ascii_name(name) || strchr(CHAR(name), '='))
+            return FINGERPRINT_REBUILD;
+        memcpy(key + used, CHAR(name), n);
+        used += n;
+        key[used++] = '=';
+        SEXP v = CAR(p);
+        if (v == R_MissingArg || v == R_NilValue) {
+            key[used++] = v == R_MissingArg ? 'm' : 'n';
+            continue;
+        }
+        SEXPTYPE type = TYPEOF(v);
+        if ((type != LGLSXP && type != INTSXP && type != REALSXP) ||
+            ALTREP(v) || ANY_ATTRIB(v) || Rf_isS4(v) || XLENGTH(v) != 1)
+            return FINGERPRINT_REBUILD;
+        const unsigned char *bytes;
+        size_t size;
+        if (type == REALSXP) {
+            /* deparse() can switch between decimal and scientific notation. */
+            if (ctx->scipen == NA_INTEGER) {
+                SEXP option = Rf_GetOption1(Rf_install("scipen"));
+                if (TYPEOF(option) != INTSXP || ALTREP(option) || XLENGTH(option) != 1)
+                    return FINGERPRINT_REBUILD;
+                ctx->scipen = INTEGER_ELT(option, 0);
+            }
+            *a = ctx->scipen;
+            key[used++] = 'd';
+            bytes = (const unsigned char *)REAL_RO(v);
+            size = sizeof(double);
+        } else {
+            key[used++] = type == INTSXP ? 'i' : 'l';
+            bytes = (const unsigned char *)(type == INTSXP ? INTEGER_RO(v) : LOGICAL_RO(v));
+            size = sizeof(int);
+        }
+        for (size_t j = 0; j < size; j++) {
+            key[used++] = hex[bytes[j] >> 4];
+            key[used++] = hex[bytes[j] & 15];
+        }
+    }
+    SET_STRING_ELT(ctx->keys, ctx->index, Rf_mkCharLen(key, (int)used));
+    return FINGERPRINT_PLAIN + CLOSXP;
+}
+
+static int fingerprint_value(SEXP x, double *a, double *b,
+                               fingerprint_context *ctx)
 {
     if (Rf_isS4(x) || Rf_getAttrib(x, R_DimSymbol) != R_NilValue)
         return FINGERPRINT_REBUILD;
     SEXPTYPE type = TYPEOF(x);
     SEXP klass = Rf_getAttrib(x, R_ClassSymbol);
     if (klass == R_NilValue) {
+        if (type == CLOSXP) return fingerprint_closure(x, a, ctx);
         if (!fingerprint_plain_type(type)) return FINGERPRINT_REBUILD;
         *a = tree_vector_type(type) ? (double)XLENGTH(x) : 0.0;
         return FINGERPRINT_PLAIN + (int)type;
@@ -717,17 +789,19 @@ static int fingerprint_value(SEXP x, double *a, double *b)
 }
 
 /* The code of a value read from a binding, `forced` when it was a promise. */
-static int fingerprint_read_value(SEXP value, int forced, double *a, double *b)
+static int fingerprint_read_value(SEXP value, int forced, double *a, double *b,
+                               fingerprint_context *ctx)
 {
     PROTECT(value);
-    int code = fingerprint_value(value, a, b);
+    int code = fingerprint_value(value, a, b, ctx);
     UNPROTECT(1);
     if (code != FINGERPRINT_REBUILD && forced) code += FINGERPRINT_FORCED;
     return code;
 }
 #endif
 
-static int fingerprint_binding(SEXP env, SEXP name, double *a, double *b)
+static int fingerprint_binding(SEXP env, SEXP name, double *a, double *b,
+                               fingerprint_context *ctx)
 {
     *a = 0.0;
     *b = 0.0;
@@ -740,7 +814,7 @@ static int fingerprint_binding(SEXP env, SEXP name, double *a, double *b)
     case R_BindingTypeForced:
         return fingerprint_read_value(
             R_getVarEx(symbol, env, FALSE, R_NilValue),
-            type == R_BindingTypeForced, a, b);
+            type == R_BindingTypeForced, a, b, ctx);
     case R_BindingTypeUnbound: return FINGERPRINT_UNBOUND;
     case R_BindingTypeMissing: return FINGERPRINT_MISSING;
     case R_BindingTypeDelayed: return FINGERPRINT_DELAYED;
@@ -756,8 +830,8 @@ static int fingerprint_binding(SEXP env, SEXP name, double *a, double *b)
 
 static SEXP fingerprint_result(R_xlen_t n, SEXP *code, double **a, double **b)
 {
-    const char *fields[] = {"code", "a", "b"};
-    SEXP out = PROTECT(named_list(3, fields));
+    const char *fields[] = {"code", "a", "b", "key"};
+    SEXP out = PROTECT(named_list(4, fields));
     *code = Rf_allocVector(INTSXP, n);
     SET_VECTOR_ELT(out, 0, *code);
     SEXP columns[2];
@@ -765,6 +839,7 @@ static SEXP fingerprint_result(R_xlen_t n, SEXP *code, double **a, double **b)
         columns[k] = Rf_allocVector(REALSXP, n);
         SET_VECTOR_ELT(out, k + 1, columns[k]);
     }
+    SET_VECTOR_ELT(out, 3, Rf_allocVector(STRSXP, n));
     *a = REAL(columns[0]);
     *b = REAL(columns[1]);
     UNPROTECT(1);
@@ -780,10 +855,12 @@ SEXP C_jdv_resources_fingerprint(SEXP env, SEXP names)
     SEXP code;
     double *a, *b;
     SEXP out = PROTECT(fingerprint_result(n, &code, &a, &b));
+    fingerprint_context ctx = {VECTOR_ELT(out, 3), 0, NA_INTEGER};
     int *code_p = INTEGER(code);
     for (R_xlen_t i = 0; i < n; i++) {
         if ((i & 1023) == 1023) R_CheckUserInterrupt();
-        code_p[i] = fingerprint_binding(env, STRING_ELT(names, i), &a[i], &b[i]);
+        ctx.index = i;
+        code_p[i] = fingerprint_binding(env, STRING_ELT(names, i), &a[i], &b[i], &ctx);
     }
     UNPROTECT(1);
     return out;
@@ -822,7 +899,8 @@ SEXP C_jdv_resources_fingerprint_read(SEXP name, SEXP status, SEXP value)
         result = FINGERPRINT_OPAQUE;
 #if JDV_HAS_R46_API
     } else if (strcmp(text, "value") == 0 || strcmp(text, "forced") == 0) {
-        result = fingerprint_read_value(value, text[0] == 'f', a, b);
+        fingerprint_context ctx = {VECTOR_ELT(out, 3), 0, NA_INTEGER};
+        result = fingerprint_read_value(value, text[0] == 'f', a, b, &ctx);
 #endif
     }
     INTEGER(code)[0] = result;

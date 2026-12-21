@@ -27,6 +27,7 @@ test_that("only bindings described by stored facts get a fingerprint", {
     "jdvres_tbl",
     "jdvres_promise",
     "jdvres_active",
+    "jdvres_forced_fun",
     "jdvres_forced"
   ))
   scan_cache_run(paste(
@@ -37,6 +38,7 @@ test_that("only bindings described by stored facts get a fingerprint", {
     "jdvres_tbl <- structure(list(x = 1), class = c('tbl', 'data.frame'));",
     "delayedAssign('jdvres_promise', 1);",
     "makeActiveBinding('jdvres_active', function() 1, globalenv());",
+    "delayedAssign('jdvres_forced_fun', jdvres_fun); force(jdvres_forced_fun);",
     "delayedAssign('jdvres_forced', 1:2); force(jdvres_forced)"
   ))
   names <- c(
@@ -52,6 +54,7 @@ test_that("only bindings described by stored facts get a fingerprint", {
     "jdvres_promise",
     "jdvres_active",
     "jdvres_forced",
+    "jdvres_forced_fun",
     "jdvres_none"
   )
   prints <- .Call(C_jdv_resources_fingerprint, globalenv(), names)
@@ -59,12 +62,14 @@ test_that("only bindings described by stored facts get a fingerprint", {
   expect_true(all(
     codes[
       c(
+        "jdvres_fun",
         "jdvres_int",
         "jdvres_list",
         "jdvres_df",
         "jdvres_null",
         "jdvres_promise",
         "jdvres_active",
+        "jdvres_forced_fun",
         "jdvres_forced",
         "jdvres_none"
       )
@@ -72,30 +77,23 @@ test_that("only bindings described by stored facts get a fingerprint", {
       0L
   ))
   expect_true(all(
-    codes[
-      c(
-        "jdvres_fun",
-        "jdvres_factor",
-        "jdvres_matrix",
-        "jdvres_env",
-        "jdvres_tbl"
-      )
-    ] ==
-      0L
+    codes[c("jdvres_factor", "jdvres_matrix", "jdvres_env", "jdvres_tbl")] == 0L
   ))
   expect_false(codes[["jdvres_int"]] == codes[["jdvres_forced"]])
+  expect_false(codes[["jdvres_fun"]] == codes[["jdvres_forced_fun"]])
   expect_identical(prints$a[[1L]], 3)
   # A fingerprint taken from one read of a binding agrees with the one-pass
   # fingerprint.
   for (i in seq_along(names)) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
     taken <- .jdv_resources_fingerprint_read(names[[i]], read)
+    expect_identical(taken$key, prints$key[[i]])
     expect_identical(
       c(taken$code, taken$a, taken$b),
       c(prints$code[[i]], prints$a[[i]], prints$b[[i]])
     )
   }
-  # The fingerprint holds numbers only, never a value.
+  # The fingerprint holds atomic metadata only, never a value.
   expect_true(all(vapply(prints, is.atomic, logical(1L))))
 })
 
@@ -200,8 +198,9 @@ test_that("the cached scan always equals describing every binding", {
     "jdvres_new <- new.env()",
     "jdvres_cls <- structure(list(), class = 'data.frame', row.names = 1:3)",
     "jdvres_cls <- structure(list(x = 1), class = c('data.frame', 'x'))",
-    "jdvres_\u00e9 <- 1",
-    "jdvres_\u00e9 <- 1:2",
+    if (!is.na(iconv(intToUtf8(233L), from = "UTF-8", to = ""))) {
+      c("assign('jdvres_\\u00e9', 1)", "assign('jdvres_\\u00e9', 1:2)")
+    },
     "rm(jdvres_a, .jdvres_hidden)"
   )
   for (step in steps) {
@@ -209,6 +208,99 @@ test_that("the cached scan always equals describing every binding", {
     scan_cache_check()
     # A second scan is served from the cache and stays equal.
     scan_cache_check()
+  }
+})
+
+test_that("simple formals determine reuse, including numeric formatting", {
+  skip_if_not(.jdv_track_supported())
+  res_assign(jdvres_fun = function(x, y = 1L) x)
+  .jdv_state$res_cache <- NULL
+  withr::defer(.jdv_state$res_cache <- NULL)
+  withr::local_options(list(scipen = 0L))
+  local_mocked_bindings(.jdv_resources_scan_names = function() "jdvres_fun")
+  scan_cache_check()
+  for (f in list(
+    function(x, z = 1L) x,
+    function(z = 1L, x) x,
+    function(z = 1, x) x,
+    function(z = TRUE, x) x,
+    function(z = NA, x) x,
+    function(z = NA_integer_, x) x,
+    function(z = NA_real_, x) x,
+    function(z = FALSE, x) x,
+    function(z = NULL, x) x,
+    function(z, x) x,
+    function(z = 1e5, x = 1.23456789) x
+  )) {
+    assign("jdvres_fun", f, globalenv())
+    scan_cache_check()
+    expect_true(.jdv_state$res_cache$code != 0L)
+    scan_cache_check()
+  }
+  withr::local_options(list(OutDec = ",", digits = 3L))
+  scan_cache_check()
+  options(scipen = 100L)
+  scan_cache_check()
+  options(scipen = 0L)
+  scan_cache_check()
+  local_mocked_bindings(
+    .jdv_resource_signature = function(x) stop("unexpected rebuild")
+  )
+  previous <- .jdv_state$res_cache$entries
+  assign("jdvres_fun", function(z = 1e5, x = 1.23456789) z, globalenv())
+  expect_identical(.jdv_resources_scan(), previous)
+})
+
+test_that("complex and oversized formals are described on every scan", {
+  skip_if_not(.jdv_track_supported())
+  f <- function(x) {
+    x
+  }
+  formals(f)$x <- 1:100000
+  wide <- function() {
+    NULL
+  }
+  formals(wide) <- as.pairlist(stats::setNames(
+    as.list(1:33),
+    paste0("x", 1:33)
+  ))
+  long <- function(x) {
+    x
+  }
+  names(formals(long)) <- strrep("x", 1010L)
+  if (l10n_info()[["UTF-8"]]) {
+    unicode <- function(x) {
+      x
+    }
+    names(formals(unicode)) <- intToUtf8(233L)
+    expect_identical(
+      .jdv_resources_fingerprint_read(
+        "f",
+        list(status = "value", value = unicode)
+      )$code,
+      0L
+    )
+  }
+  attributed <- function(x) {
+    x
+  }
+  formals(attributed)$x <- structure(1L, label = "x")
+  for (value in list(
+    f,
+    wide,
+    long,
+    attributed,
+    function(`x=y`) NULL,
+    function(x = stop()) x,
+    function(x = "a") x,
+    structure(function(x) x, class = "function"),
+    sum
+  )) {
+    taken <- .jdv_resources_fingerprint_read(
+      "f",
+      list(status = "value", value = value)
+    )
+    expect_identical(taken$code, 0L)
   }
 })
 
@@ -250,7 +342,7 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
   loadNamespace("arrow")
   # The Arrow table entry calls dim(), which here changes a binding that was
   # fingerprinted earlier in the same scan.
-  res_cleanup(c("jdvres_a_tbl", "jdvres_z", "dim.Table"))
+  res_cleanup(c("jdvres_0", "jdvres_a_tbl", "jdvres_z", "dim.Table"))
   .jdv_state$res_cache <- NULL
   withr::defer(.jdv_state$res_cache <- NULL)
   assign("jdvres_z", 1L, envir = globalenv())
@@ -279,6 +371,44 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
     label_summary(.jdv_resources_scan(), "jdvres_z"),
     "integer (5)"
   )
+  scan_cache_check()
+  scan_cache_run(
+    "dim.Table <- function(x) c(1L, 1L); jdvres_z <- function(x = 1e5) x"
+  )
+  withr::local_options(list(scipen = 0L))
+  scan_cache_check()
+  scan_cache_run(
+    "dim.Table <- function(x) { jdvres_z <<- function(y = 1e5) y; c(1L, 1L) }"
+  )
+  scan_cache_check()
+  scan_cache_run(
+    "dim.Table <- function(x) { options(scipen = 100L); c(1L, 1L) }"
+  )
+  scan_cache_check()
+  # Both functions start without keys. The method replaces one before
+  # description and the other after it has already been described.
+  scan_cache_run(c(
+    "jdvres_0 <- jdvres_z <- function(x = sum(1)) x",
+    "dim.Table <- function(x) {",
+    "  jdvres_0 <<- jdvres_z <<- function(y = 2L) y",
+    "  c(1L, 1L)",
+    "}"
+  ))
+  scan_cache_check()
+  cache <- .jdv_state$res_cache
+  at <- match(c("jdvres_0", "jdvres_z"), cache$names)
+  expect_true(all(cache$code[at] != 0L))
+  expect_identical(
+    cache$key[at],
+    .jdv_resources_fingerprint(cache$names[at])$key
+  )
+  scan_cache_run(c(
+    "jdvres_0 <- function(x = sum(1)) x",
+    "dim.Table <- function(x) {",
+    "  jdvres_0 <<- function(y = sum(2)) y",
+    "  c(1L, 1L)",
+    "}"
+  ))
   scan_cache_check()
 })
 
@@ -372,13 +502,13 @@ test_that("the cache holds display metadata only and ends with the session", {
   } else {
     expect_identical(entry$unavailable, "opaque_binding")
   }
-  # The cache keeps the entry and numbers, nothing as large as the value.
+  # The cache keeps the entry and bounded metadata, nothing as large as the value.
   expect_lt(as.numeric(utils::object.size(entry)), 1e4)
   expect_setequal(
     names(cache),
-    c("names", "entries", "plain_function", "code", "a", "b")
+    c("names", "entries", "plain_function", "code", "a", "b", "key")
   )
-  for (field in c("names", "plain_function", "code", "a", "b")) {
+  for (field in c("names", "plain_function", "code", "a", "b", "key")) {
     expect_true(is.atomic(cache[[field]]))
     expect_length(cache[[field]], length(cache$entries))
   }
