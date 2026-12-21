@@ -414,6 +414,7 @@ test_that("a method that cannot be checked is not looked up", {
 })
 
 test_that("the resource tree lists a table with a bound method as a leaf", {
+  skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
   skip_if_not_installed("arrow")
   res_session()
   res_assign(jdvres_bound_table = arrow::arrow_table(x = 1:3))
