@@ -1292,9 +1292,10 @@ a value is opened with \code{object/children} is unchanged.
 
 For a function without a class, the summary shows the argument list, for
 example \verb{function (x, y = 2)}. The producer reads the formals without
-evaluating defaults or reading the body. It uses \code{\link[=args]{args()}} for primitives. The
-summary falls back to \code{function} if the signature is unavailable or cannot be
-inspected safely within the listing limits.
+evaluating defaults or reading the body. It uses \code{\link[=args]{args()}} for primitives. A
+trailing ellipsis marks a truncated signature. The summary falls back to
+\code{function} if the signature is unavailable or cannot be inspected safely
+within the listing limits.
 
 A binding, at the root or in an environment below it, is read without
 evaluating it. Promises that have not been forced, active bindings, and

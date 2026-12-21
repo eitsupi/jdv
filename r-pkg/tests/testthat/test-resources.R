@@ -1372,5 +1372,15 @@ test_that("function summaries show arguments without evaluating defaults", {
   formals(f) <- list(x = strrep("a", 100000L))
   expect_identical(summary_of(f), "function")
   formals(f) <- list(x = strrep("a", 1200L))
-  expect_identical(nchar(summary_of(f)), 1000L)
+  long <- summary_of(f)
+  expect_identical(nchar(long), 1000L)
+  expect_true(endsWith(long, "\u2026"))
+
+  # The line budget can run out well before the character budget.
+  block <- as.call(c(list(as.name("{")), rep(list(quote(a())), 50L)))
+  formals(f) <- list(x = block)
+  multiline <- summary_of(f)
+  expect_lt(nchar(multiline), 1000L)
+  expect_false(grepl("\n", multiline))
+  expect_true(endsWith(multiline, "\u2026"))
 })

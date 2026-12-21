@@ -165,11 +165,26 @@
         width.cutoff = 500L,
         backtick = TRUE,
         control = "keepInteger",
-        nlines = 32L
+        nlines = 33L
       )
-      text <- paste(trimws(lines), collapse = " ")
-      text <- sub("^function *", "function ", text)
-      sub(" NULL$", "", text)
+      # Request one extra line to distinguish truncation from an exact fit.
+      truncated <- length(lines) > 32L
+      if (truncated) {
+        lines <- lines[seq_len(32L)]
+      }
+      text <- if (length(lines) == 1L) {
+        lines
+      } else {
+        paste(trimws(lines), collapse = " ")
+      }
+      if (!truncated) {
+        text <- sub(" NULL$", "", text)
+      }
+      text <- enc2utf8(sub("^function *", "function ", text))
+      if (truncated || nchar(text) > .jdv_tree_text_limit) {
+        text <- paste0(substr(text, 1L, .jdv_tree_text_limit - 1L), "\u2026")
+      }
+      text
     },
     error = function(e) "function",
     warning = function(w) "function"
@@ -913,6 +928,20 @@
 
 .jdv_resource_changed_message <- '{"method":"resources/changed","params":{}}'
 
+# For a plain function of the same type only the signature can change.
+# Recompute it on every scan, without keeping the function or its formals.
+# Other entries, including unavailable bindings, need a full description.
+.jdv_resource_same_function_metadata <- function(prior, x) {
+  !is.object(x) &&
+    !isS4(x) &&
+    is.null(attr(x, "dim", exact = TRUE)) &&
+    identical(prior$type, typeof(x)) &&
+    identical(prior$kind, "function") &&
+    identical(unclass(prior$class), list("function")) &&
+    is.null(prior$dim) &&
+    isTRUE(prior$viewable)
+}
+
 # The display metadata of every binding of the global environment, in a fixed
 # order that does not depend on the locale or on the order ls() returns. The
 # page order of the listing is not needed here, only a repeatable one.
@@ -921,13 +950,11 @@
 # itself, so the entries of the previous scan are reused. A fingerprint from C
 # (see C_jdv_resources_fingerprint) records, for a binding whose entry is
 # decided by a few stored facts, its read status, type and stored length, or
-# for a plain data frame its column and row counts. An entry is reused only when the binding has the same name and a
-# nonzero fingerprint equal to the one taken from the read the entry was built
-# from; every other binding, such as an object with a class or `dim`, an S4
-# object, a function, an environment or a foreign table, is described again
-# each time. The result is therefore the list that describing every binding
-# would give. Only the entries and the names and numbers of the fingerprints
-# are kept, never a value.
+# for a plain data frame its column and row counts. A whole entry is reused
+# only when the name and nonzero fingerprint match the previous read. For a
+# plain function of the same type we rebuild just the signature. Other values
+# without a fingerprint are described in full on every scan. The cache holds
+# only display entries, names and numbers, never the values themselves.
 .jdv_resources_scan <- function() {
   names <- .jdv_resources_scan_names()
   prints <- .jdv_resources_fingerprint(names)
@@ -955,6 +982,15 @@
   b <- prints$b
   describe <- function(i) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
+    if (is.function(read$value) && !is.null(cache) && !is.na(at[[i]])) {
+      prior <- cache$entries[[at[[i]]]]
+      if (.jdv_resource_same_function_metadata(prior, read$value)) {
+        prior$summary <- .jdv_resource_signature(read$value)
+        entries[[i]] <<- prior
+        code[[i]] <<- 0L
+        return(invisible(NULL))
+      }
+    }
     entries[[i]] <<- .jdv_resource_child(names[[i]], read)
     taken <- .jdv_resources_fingerprint_read(names[[i]], read)
     code[[i]] <<- taken$code
