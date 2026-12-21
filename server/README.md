@@ -51,13 +51,13 @@ needed.
 
 The command prints one JSON line to standard output with `url` and `socketPath`.
 Open the printed URL in a browser, then call `jdv::jdv_view(x)` in R. Data
-frames and matrices open as tables; other R objects open in the tree viewer. The
-server listens for browser traffic on `127.0.0.1` only. Its R listener uses a
-Unix-domain socket on Unix systems and a Windows named pipe on Windows. The
-cache directory and discovery file are private to the current user on Unix; the
-socket has mode `0600`. Windows named-pipe access follows the OS default ACL,
-which Deno does not let this server harden. The Windows pipe uses byte-type
-mode; message-type pipes are unsupported.
+frames and matrices open as tables, lists open as trees, and functions can open
+as text in object views. The server listens for browser traffic on `127.0.0.1`
+only. Its R listener uses a Unix-domain socket on Unix systems and a Windows
+named pipe on Windows. The cache directory and discovery file are private to the
+current user on Unix; the socket has mode `0600`. Windows named-pipe access
+follows the OS default ACL, which Deno does not let this server harden. The
+Windows pipe uses byte-type mode; message-type pipes are unsupported.
 
 The scoped `--tcp` command binds the R listener to an available loopback port;
 the ready line and discovery file report its `tcp://` address. To choose a fixed
@@ -216,12 +216,12 @@ checked. Only that field decides; labels such as a leading `.` are not
 inspected, and the toggle filters what was already fetched without a new
 request. `Open` is offered for `viewable` nodes and sends `resources/open`; the
 resulting view is the one the producer registered with `view/open` (reason
-`resource`), shown in the grid or tree viewer, and the response is used only to
-find it. The button stays disabled while the request is in flight and a failed
-open is not retried. Views opened this way have a `Close view` button in the
-view list; closing one leaves the explorer unchanged. A node with `unavailable`
-shows that token and cannot be expanded or opened. `kind` selects a short
-symbol, and an unrecognized token is shown as `unknown`.
+`resource`), shown in the grid, tree, or object viewer. The response is used
+only to find it. The button stays disabled while the request is in flight and a
+failed open is not retried. Views opened this way have a `Close view` button in
+the view list; closing one leaves the explorer unchanged. A node with
+`unavailable` shows that token and cannot be expanded or opened. `kind` selects
+a short symbol, and an unrecognized token is shown as `unknown`.
 
 `Refresh` fetches the root again from offset 0, then every visible expanded
 node, each one after its parent's fresh listing is complete, and keeps expansion
