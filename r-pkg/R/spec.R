@@ -616,8 +616,9 @@
 #' session-level features. Each known member is a Boolean; any other value is
 #' invalid. An omitted member or object means `false`. Unknown members are
 #' ignored. The members defined in v1 are `resources`, which declares the
-#' resource tree methods, and `resource_changes`, which declares change
-#' notifications, and `resource_tokens`, which declares checked listings. Both
+#' resource tree methods, `resource_changes`, which declares change
+#' notifications, `resource_tokens`, which declares checked listings, and
+#' `resource_open_track`, which declares the tracking option on open. All three
 #' extensions require `resources` (see Resource trees). A host that does not use
 #' a feature ignores its member; declaring a feature does not by itself cause
 #' any request or notification. Capabilities are fixed for the session when
@@ -1099,6 +1100,13 @@
 #' response fails, the producer closes the view and does not send its
 #' `view/open`.
 #'
+#' A host may send the Boolean `track` parameter only when the producer declares
+#' `hello.params.capabilities.resource_open_track: true`. Older producers may
+#' silently ignore the option. With `false`, the view opens on the current value
+#' without following the binding, even on refresh. This does not pause a tracked
+#' view. With `true` or when omitted, the producer follows its usual rules and
+#' may open an untracked view. Non-Boolean values give `invalid_request`.
+#'
 #' The opened view is a top-level view and has no parent view. It follows the
 #' usual view lifecycle and descriptor capabilities, including the producer's
 #' view limits. Listing or refreshing the resource tree does not affect any
@@ -1340,7 +1348,8 @@
 #' is listed before R 4.6.0 because its value cannot be read.
 #'
 #' `resources/open` accepts `node` and the optional `mode`, `collation`, and
-#' `display` of `object/open`, with the same values and errors. It opens the
+#' `display` of `object/open`, with the same values and errors. The R producer
+#' declares `resource_open_track` whenever resources are enabled. It opens the
 #' current value of the node as a new top-level view with `reason: "resource"`.
 #' The view's `title` is the variable name written as an R symbol (backquoted
 #' when it is not syntactic), followed by the steps below it, such as `x$a`,
@@ -1349,13 +1358,13 @@
 #' the same title, and opening the same variable again gives another view with
 #' the same title. The `view/open` notification is queued before the response,
 #' and the view is closed if the response cannot be built. Opening counts
-#' against `jdv.max_tables` like any other registration. From R 4.6.0 the view
-#' follows the binding as [jdv_view()] does: the descriptor carries `tracking`,
-#' refresh reads the current value, and a reassigned variable updates the view.
-#' A value that is a sequential stream, a node below a binding of the global
-#' environment, an object view, or an R version before 4.6.0, gives a view
-#' without tracking. Listing never closes a view, and opening may close the
-#' oldest view when `jdv.max_tables` is reached.
+#' against `jdv.max_tables` like any other registration. From R 4.6.0, unless
+#' `track` is `false`, the view follows the binding as [jdv_view()] does: the
+#' descriptor carries `tracking`, refresh reads the current value, and a
+#' reassigned variable updates the view. A value that is a sequential stream, a
+#' node below a binding of the global environment, an object view, or an R
+#' version before 4.6.0, gives a view without tracking. Listing never closes a
+#' view, and opening may close the oldest view when `jdv.max_tables` is reached.
 #'
 #' A children page that does not fit `jdv.max_message_bytes` is shortened to
 #' fewer children, with `next_offset` pointing at the first child left out. A

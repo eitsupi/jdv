@@ -291,7 +291,12 @@ test_that("a session without views serves the resource tree", {
   hello <- .jdv_json_parse(jdv_notifications()[[1L]])$params
   expect_identical(
     unclass(hello$capabilities),
-    list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
+    list(
+      resources = TRUE,
+      resource_changes = TRUE,
+      resource_tokens = TRUE,
+      resource_open_track = TRUE
+    )
   )
   jdv_close(first$id)
   jdv_notifications()
@@ -518,44 +523,83 @@ test_that("resources/open opens grid and tree views with reason resource", {
   )
 })
 
-test_that("every open creates a new view that follows the binding", {
-  skip_if_not(.jdv_track_supported(), "binding tracking needs R 4.6.0 or later")
+test_that("resource opens can opt out of tracking at registration", {
   res_session()
   res_assign(jdvres_df = mtcars)
-  first <- res_rpc("resources/open", list(node = "b:jdvres_df"))
-  second <- res_rpc("resources/open", list(node = "b:jdvres_df"))
-  expect_null(first$error)
-  expect_null(second$error)
-  expect_false(identical(first$result$view, second$result$view))
-  expect_identical(
-    unclass(first$result$tracking),
-    list(name = "jdvres_df", state = "active")
+  for (bad in list(NULL, 0, "false", list(TRUE))) {
+    response <- res_rpc(
+      "resources/open",
+      list(node = "b:jdvres_df", track = bad)
+    )
+    expect_identical(response$error$code, "invalid_request")
+  }
+  skip_if_not(.jdv_track_supported(), "reading bindings needs R 4.6.0 or later")
+  page <- res_children(want_token = TRUE)$result
+  callback <- .jdv_state$track_task_callback
+  opened <- res_rpc(
+    "resources/open",
+    list(node = "b:jdvres_df", track = FALSE, token = page$token)
   )
-  expect_true(first$result$capabilities$track)
-  expect_true(first$result$capabilities$refresh)
-  entry <- get(first$result$view, envir = .jdv_state$entries)
-  expect_identical(entry$track_name, "jdvres_df")
-  expect_false(is.null(entry$track_ref))
-  jdv_notifications()
-
-  # The binding is followed: reassigning it updates both views.
+  expect_null(opened$error)
+  expect_false(opened$result$capabilities$track)
+  expect_null(opened$result$tracking)
+  expect_identical(.jdv_state$track_task_callback, callback)
+  entry <- get(opened$result$view, envir = .jdv_state$entries)
+  expect_null(entry$track_ref)
+  notice <- .jdv_json_parse(jdv_notifications()[[1L]])
+  expect_identical(notice$params, opened$result)
   assign("jdvres_df", mtcars[1:3, ], envir = globalenv())
-  expect_true(.jdv_track_poll())
-  updated <- lapply(jdv_notifications(), .jdv_json_parse)
-  expect_identical(
-    vapply(updated, function(message) message$params$reason, ""),
-    rep("tracked", 2L)
-  )
-  expect_equal(updated[[1L]]$params$nrow, 3)
-
-  # Opening again reads the current value, and refresh follows the binding.
-  assign("jdvres_df", mtcars[1:5, ], envir = globalenv())
-  third <- res_rpc("resources/open", list(node = "b:jdvres_df"))
-  expect_equal(third$result$nrow, 5)
-  refreshed <- refresh_json(first$result$view, 2)
-  expect_null(refreshed$error)
-  expect_equal(get(first$result$view, envir = .jdv_state$entries)$nrow, 5)
+  .jdv_track_poll()
+  expect_length(jdv_notifications(), 0L)
 })
+
+test_that(
+  "resource opens follow eligible bindings by default and with track true",
+  {
+    skip_if_not(
+      .jdv_track_supported(),
+      "binding tracking needs R 4.6.0 or later"
+    )
+    res_session()
+    res_assign(jdvres_df = mtcars)
+    first <- res_rpc("resources/open", list(node = "b:jdvres_df"))
+    second <- res_rpc(
+      "resources/open",
+      list(node = "b:jdvres_df", track = TRUE)
+    )
+    expect_null(first$error)
+    expect_null(second$error)
+    expect_false(identical(first$result$view, second$result$view))
+    expect_identical(
+      unclass(first$result$tracking),
+      list(name = "jdvres_df", state = "active")
+    )
+    expect_true(first$result$capabilities$track)
+    expect_true(first$result$capabilities$refresh)
+    entry <- get(first$result$view, envir = .jdv_state$entries)
+    expect_identical(entry$track_name, "jdvres_df")
+    expect_false(is.null(entry$track_ref))
+    jdv_notifications()
+
+    # The binding is followed: reassigning it updates both views.
+    assign("jdvres_df", mtcars[1:3, ], envir = globalenv())
+    expect_true(.jdv_track_poll())
+    updated <- lapply(jdv_notifications(), .jdv_json_parse)
+    expect_identical(
+      vapply(updated, function(message) message$params$reason, ""),
+      rep("tracked", 2L)
+    )
+    expect_equal(updated[[1L]]$params$nrow, 3)
+
+    # Opening again reads the current value, and refresh follows the binding.
+    assign("jdvres_df", mtcars[1:5, ], envir = globalenv())
+    third <- res_rpc("resources/open", list(node = "b:jdvres_df"))
+    expect_equal(third$result$nrow, 5)
+    refreshed <- refresh_json(first$result$view, 2)
+    expect_null(refreshed$error)
+    expect_equal(get(first$result$view, envir = .jdv_state$entries)$nrow, 5)
+  }
+)
 
 test_that("open honors mode and collation like object/open", {
   skip_if_not(.jdv_track_supported(), "reading bindings needs R 4.6.0 or later")
@@ -808,7 +852,12 @@ test_that("jdv.resources = FALSE disables the resource tree for the session", {
   hello <- .jdv_json_parse(jdv_notifications()[[1L]])$params
   expect_identical(
     unclass(hello$capabilities),
-    list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
+    list(
+      resources = TRUE,
+      resource_changes = TRUE,
+      resource_tokens = TRUE,
+      resource_open_track = TRUE
+    )
   )
   expect_null(res_children(limit = 1)$error)
 })
@@ -942,7 +991,12 @@ test_that("a viewer connection serves resources before any view", {
     expect_identical(messages[[1L]]$method, "hello")
     expect_identical(
       messages[[1L]]$params$capabilities,
-      list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
+      list(
+        resources = TRUE,
+        resource_changes = TRUE,
+        resource_tokens = TRUE,
+        resource_open_track = TRUE
+      )
     )
     ids <- vapply(messages, function(m) m$id %||% "", "")
     responses <- messages[ids %in% c("list", "open", "again")]

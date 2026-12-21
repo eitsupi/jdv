@@ -406,8 +406,11 @@ server answers `unsupported` without contacting the producer, while an unknown
 method still gets `method_not_found`. `resources/children` takes an optional
 `node` (omitted, `null`, or a non-empty id of at most 16,384 UTF-8 bytes), a
 non-negative safe integer `offset`, and an integer `limit` from 1 through 500;
-other values return `invalid_request`. `resources/open` requires a node id. The
-server checks a successful `resources/children` result: `node` and `offset` must
+other values return `invalid_request`. `resources/open` requires a node id.
+A Boolean `track` option requires `capabilities.resource_open_track: true`;
+otherwise the hub returns `unsupported` to avoid silently ignoring an opt-out.
+Use `false` to open without tracking and omit it for the usual behavior.
+The server checks a successful `resources/children` result: `node` and `offset` must
 repeat the request, `children` must be an array of at most `limit` entries,
 `total_children` must be a non-negative safe integer or `null`, and
 `next_offset` must be `null` or equal `offset` plus a non-empty page length. A

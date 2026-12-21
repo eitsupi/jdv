@@ -284,7 +284,12 @@ local({
     )
     expect_identical(
       received$hello$params$capabilities,
-      list(resources = TRUE, resource_changes = TRUE, resource_tokens = TRUE)
+      list(
+        resources = TRUE,
+        resource_changes = TRUE,
+        resource_tokens = TRUE,
+        resource_open_track = TRUE
+      )
     )
     expect_identical(received$hello$params$producer$name, "jdv")
     expect_identical(

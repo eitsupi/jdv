@@ -597,8 +597,9 @@ sets \code{wake} to \code{true}.
 session-level features. Each known member is a Boolean; any other value is
 invalid. An omitted member or object means \code{false}. Unknown members are
 ignored. The members defined in v1 are \code{resources}, which declares the
-resource tree methods, and \code{resource_changes}, which declares change
-notifications, and \code{resource_tokens}, which declares checked listings. Both
+resource tree methods, \code{resource_changes}, which declares change
+notifications, \code{resource_tokens}, which declares checked listings, and
+\code{resource_open_track}, which declares the tracking option on open. All three
 extensions require \code{resources} (see Resource trees). A host that does not use
 a feature ignores its member; declaring a feature does not by itself cause
 any request or notification. Capabilities are fixed for the session when
@@ -1062,6 +1063,13 @@ response, and uses the response only to find the view. If building the
 response fails, the producer closes the view and does not send its
 \code{view/open}.
 
+A host may send the Boolean \code{track} parameter only when the producer declares
+\code{hello.params.capabilities.resource_open_track: true}. Older producers may
+silently ignore the option. With \code{false}, the view opens on the current value
+without following the binding, even on refresh. This does not pause a tracked
+view. With \code{true} or when omitted, the producer follows its usual rules and
+may open an untracked view. Non-Boolean values give \code{invalid_request}.
+
 The opened view is a top-level view and has no parent view. It follows the
 usual view lifecycle and descriptor capabilities, including the producer's
 view limits. Listing or refreshing the resource tree does not affect any
@@ -1305,7 +1313,8 @@ notifications work on every supported R version, but nothing below a binding
 is listed before R 4.6.0 because its value cannot be read.
 
 \code{resources/open} accepts \code{node} and the optional \code{mode}, \code{collation}, and
-\code{display} of \code{object/open}, with the same values and errors. It opens the
+\code{display} of \code{object/open}, with the same values and errors. The R producer
+declares \code{resource_open_track} whenever resources are enabled. It opens the
 current value of the node as a new top-level view with \code{reason: "resource"}.
 The view's \code{title} is the variable name written as an R symbol (backquoted
 when it is not syntactic), followed by the steps below it, such as \code{x$a},
@@ -1314,13 +1323,13 @@ so it never replaces another view, even one opened with \code{\link[=jdv_view]{j
 the same title, and opening the same variable again gives another view with
 the same title. The \code{view/open} notification is queued before the response,
 and the view is closed if the response cannot be built. Opening counts
-against \code{jdv.max_tables} like any other registration. From R 4.6.0 the view
-follows the binding as \code{\link[=jdv_view]{jdv_view()}} does: the descriptor carries \code{tracking},
-refresh reads the current value, and a reassigned variable updates the view.
-A value that is a sequential stream, a node below a binding of the global
-environment, an object view, or an R version before 4.6.0, gives a view
-without tracking. Listing never closes a view, and opening may close the
-oldest view when \code{jdv.max_tables} is reached.
+against \code{jdv.max_tables} like any other registration. From R 4.6.0, unless
+\code{track} is \code{false}, the view follows the binding as \code{\link[=jdv_view]{jdv_view()}} does: the
+descriptor carries \code{tracking}, refresh reads the current value, and a
+reassigned variable updates the view. A value that is a sequential stream, a
+node below a binding of the global environment, an object view, or an R
+version before 4.6.0, gives a view without tracking. Listing never closes a
+view, and opening may close the oldest view when \code{jdv.max_tables} is reached.
 
 A children page that does not fit \code{jdv.max_message_bytes} is shortened to
 fewer children, with \code{next_offset} pointing at the first child left out. A
@@ -1731,8 +1740,8 @@ The \code{display} argument takes exactly one of these names; abbreviations are
 not matched, because \code{"print"} runs code. Its default is \code{"auto"}. A request
 that names a display its session's \code{hello} did not list, including \code{"auto"}
 or \code{"tree"} in a session whose \code{hello} omits \code{displays}, returns
-\code{unsupported}; omitting the parameter is always valid. A \code{"print"} request
-is checked again when it is handled, so a session that can no longer capture
+\code{unsupported}; omitting the parameter is always valid. A \code{"print"} request is
+checked again when it is handled, so a session that can no longer capture
 output returns \code{unsupported}, and one that becomes able to later still does
 not accept \code{"print"} unless its \code{hello} listed it. Called from R, \code{"object"}
 and \code{"print"} need a session whose host accepts object views, and \code{"print"}

@@ -1189,7 +1189,7 @@ Deno.test("resources/subscribe needs the resource_changes capability", async () 
   }
 });
 
-Deno.test("hello validates resource_changes", async () => {
+Deno.test("hello validates resource extensions", async () => {
   for (
     const capabilities of [
       { resources: true, resource_changes: 1 },
@@ -1197,6 +1197,8 @@ Deno.test("hello validates resource_changes", async () => {
       { resources: true, resource_changes: null },
       { resource_changes: true },
       { resources: false, resource_changes: true },
+      { resources: true, resource_open_track: 1 },
+      { resource_open_track: true },
     ]
   ) {
     const hub = new Hub();
@@ -1879,6 +1881,8 @@ Deno.test("fixture producer error on subscribe reaches the client", async () => 
 Deno.test("checked resource requests fail closed and preserve stale details", async () => {
   const old = await setup("legacy");
   try {
+    old.request("opt-out", "resources/open", { node: "b:x", track: false });
+    assertEquals(code(await old.browser.terminal("opt-out")), "unsupported");
     old.request("unsafe", "resources/open", { node: "b:x", token: "page" });
     assertEquals(code(await old.browser.terminal("unsafe")), "unsupported");
     assertEquals(old.connection.writes.length, 0);
@@ -1892,7 +1896,11 @@ Deno.test("checked resource requests fail closed and preserve stale details", as
     old.hub.close();
   }
   const f = await setup("checked", {
-    capabilities: { resources: true, resource_tokens: true },
+    capabilities: {
+      resources: true,
+      resource_tokens: true,
+      resource_open_track: true,
+    },
   });
   try {
     f.request("first", "resources/children", { want_token: true });
@@ -1909,11 +1917,18 @@ Deno.test("checked resource requests fail closed and preserve stale details", as
         f.hub.handleBrowser(f.browser, JSON.parse(data));
       },
     });
+    f.request("bad-track", "resources/open", { node: "b:x", track: null });
+    assertEquals(
+      code(await f.browser.terminal("bad-track")),
+      "invalid_request",
+    );
     const operation = transport.request("checked", "resources/open", {
       node: "b:x",
+      track: false,
       token: "expired",
     });
     const sent = await f.connection.nextWrite(1);
+    assertEquals((sent.params as Json).track, false);
     assertEquals((sent.params as Json).token, "expired");
     f.connection.inject({
       id: sent.id,
