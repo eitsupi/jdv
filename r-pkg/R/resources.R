@@ -955,10 +955,10 @@
 # (see C_jdv_resources_fingerprint) records, for a binding whose entry is
 # decided by a few stored facts, its read status, type and stored length, or
 # for a plain data frame its column and row counts. A whole entry is reused
-# only when the name and nonzero fingerprint match the previous read. For a
-# plain function of the same type we rebuild just the signature. Other values
-# without a fingerprint are described in full on every scan. The cache holds
-# only display entries, names and numbers, never the values themselves.
+# only when the name and nonzero fingerprint match the previous read. Simple
+# closures include their encoded formals and, for double defaults, scipen.
+# For other plain functions of the same type we rebuild just the signature.
+# The cache never retains the original values.
 .jdv_resources_scan <- function() {
   names <- .jdv_resources_scan_names()
   prints <- .jdv_resources_fingerprint(names)
@@ -975,7 +975,8 @@
     old <- at[reuse]
     reuse[reuse] <- cache$code[old] == prints$code[reuse] &
       cache$a[old] == prints$a[reuse] &
-      cache$b[old] == prints$b[reuse]
+      cache$b[old] == prints$b[reuse] &
+      cache$key[old] == prints$key[reuse]
     entries[reuse] <- cache$entries[at[reuse]]
   }
   # A binding that is described again gets the fingerprint of the very read its
@@ -984,10 +985,23 @@
   code <- prints$code
   a <- prints$a
   b <- prints$b
+  key <- prints$key
   plain_function <- logical(length(names))
+  if (any(reuse)) {
+    plain_function[reuse] <- cache$plain_function[at[reuse]]
+  }
   describe <- function(i) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
     plain <- .jdv_resource_plain_function(read$value)
+    # A plain function without a candidate key already has code zero.
+    # Leave it uncached instead of repeating the same failed key lookup.
+    if (!plain || code[[i]] != 0L) {
+      taken <- .jdv_resources_fingerprint_read(names[[i]], read)
+      code[[i]] <<- taken$code
+      a[[i]] <<- taken$a
+      b[[i]] <<- taken$b
+      key[[i]] <<- taken$key
+    }
     if (
       plain &&
         !is.null(cache) &&
@@ -999,16 +1013,11 @@
         plain_function[[i]] <<- TRUE
         prior$summary <- .jdv_resource_signature(read$value)
         entries[[i]] <<- prior
-        code[[i]] <<- 0L
         return(invisible(NULL))
       }
     }
     entries[[i]] <<- .jdv_resource_child(names[[i]], read)
     plain_function[[i]] <<- plain && isTRUE(entries[[i]]$viewable)
-    taken <- .jdv_resources_fingerprint_read(names[[i]], read)
-    code[[i]] <<- taken$code
-    a[[i]] <<- taken$a
-    b[[i]] <<- taken$b
   }
   for (i in which(!reuse)) {
     describe(i)
@@ -1030,7 +1039,8 @@
     stale <- if (is.null(again)) {
       code != 0L
     } else {
-      code != 0L & (again$code != code | again$a != a | again$b != b)
+      code != 0L &
+        (again$code != code | again$a != a | again$b != b | again$key != key)
     }
     stale <- which(stale)
     for (i in stale) {
@@ -1048,7 +1058,8 @@
     plain_function = plain_function,
     code = code,
     a = a,
-    b = b
+    b = b,
+    key = key
   )
   entries
 }
@@ -1063,7 +1074,7 @@
       as.character(read$status),
       read$value
     ),
-    error = function(error) list(code = 0L, a = 0, b = 0)
+    error = function(error) list(code = 0L, a = 0, b = 0, key = "")
   )
 }
 
