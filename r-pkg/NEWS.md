@@ -57,7 +57,11 @@
   `names()` without running a scan or the query, and Arrow readers show their
   columns from `dim()`. Polars lazy frames are listed as tables by class
   alone, without resolving their schema. None of these is expanded into its
-  internals.
+  internals. An Arrow object is recognized only if it also inherits
+  `ArrowObject` (except queries), and a Polars object only if it inherits
+  `polars_object`. If a possible method name is bound in the global
+  environment or jdv cannot check it, the resource tree shows the class
+  without calling the method to determine the size (#33).
 
 # jdv 0.1.1
 

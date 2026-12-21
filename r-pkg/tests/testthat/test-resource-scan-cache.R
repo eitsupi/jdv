@@ -13,6 +13,26 @@ scan_cache_run <- function(code) {
   }
 }
 
+# Recognize the class `jdvres_tbl` as a table of another package until the
+# calling test ends, with its size from dim(). The listing calls no method of
+# a known table while the global environment binds one, so these tests give
+# their own class an entry whose method they can define there, to describe
+# tables whose methods change other bindings while the scan runs.
+scan_cache_table <- function(.env = parent.frame()) {
+  local_mocked_bindings(
+    .jdv_source_foreign_tables = c(
+      .jdv_source_foreign_tables,
+      list(list(
+        package = "base",
+        classes = "jdvres_tbl",
+        kind = "table",
+        stored_dim = function(x) dim(x)
+      ))
+    ),
+    .env = .env
+  )
+}
+
 test_that("only bindings described by stored facts get a fingerprint", {
   skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
   res_cleanup(c(
@@ -338,26 +358,27 @@ test_that("only plain functions can reuse metadata and skip the second pass", {
 
 test_that("a binding changed while the scan runs is not cached wrongly", {
   skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
-  skip_if_not_installed("arrow")
-  loadNamespace("arrow")
-  # The Arrow table entry calls dim(), which here changes a binding that was
+  # The table entry calls dim(), which here changes a binding that was
   # fingerprinted earlier in the same scan.
-  res_cleanup(c("jdvres_0", "jdvres_a_tbl", "jdvres_z", "dim.Table"))
+  res_cleanup(c("jdvres_0", "jdvres_a_tbl", "jdvres_z", "dim.jdvres_tbl"))
+  scan_cache_table()
   .jdv_state$res_cache <- NULL
   withr::defer(.jdv_state$res_cache <- NULL)
   assign("jdvres_z", 1L, envir = globalenv())
   assign(
     "jdvres_a_tbl",
-    structure(list(), class = "Table"),
+    structure(list(), class = "jdvres_tbl"),
     envir = globalenv()
   )
-  scan_cache_run("dim.Table <- function(x) { jdvres_z <<- 1:3; c(1L, 1L) }")
+  scan_cache_run(
+    "dim.jdvres_tbl <- function(x) { jdvres_z <<- 1:3; c(1L, 1L) }"
+  )
   label_summary <- function(entries, label) {
     Filter(function(entry) identical(entry$label, label), entries)[[1L]]$summary
   }
   first <- .jdv_resources_scan()
   expect_identical(label_summary(first, "jdvres_z"), "integer (3)")
-  scan_cache_run("dim.Table <- function(x) c(1L, 1L); jdvres_z <- 1L")
+  scan_cache_run("dim.jdvres_tbl <- function(x) c(1L, 1L); jdvres_z <- 1L")
   scan_cache_check()
   expect_identical(
     label_summary(.jdv_resources_scan(), "jdvres_z"),
@@ -366,30 +387,32 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
   scan_cache_check()
   # The binding is reused from the cache when the method changes it again:
   # the scan still ends with its current entry.
-  scan_cache_run("dim.Table <- function(x) { jdvres_z <<- 1:5; c(1L, 1L) }")
+  scan_cache_run(
+    "dim.jdvres_tbl <- function(x) { jdvres_z <<- 1:5; c(1L, 1L) }"
+  )
   expect_identical(
     label_summary(.jdv_resources_scan(), "jdvres_z"),
     "integer (5)"
   )
   scan_cache_check()
   scan_cache_run(
-    "dim.Table <- function(x) c(1L, 1L); jdvres_z <- function(x = 1e5) x"
+    "dim.jdvres_tbl <- function(x) c(1L, 1L); jdvres_z <- function(x = 1e5) x"
   )
   withr::local_options(list(scipen = 0L))
   scan_cache_check()
   scan_cache_run(
-    "dim.Table <- function(x) { jdvres_z <<- function(y = 1e5) y; c(1L, 1L) }"
+    "dim.jdvres_tbl <- function(x) { jdvres_z <<- function(y = 1e5) y; c(1L, 1L) }"
   )
   scan_cache_check()
   scan_cache_run(
-    "dim.Table <- function(x) { options(scipen = 100L); c(1L, 1L) }"
+    "dim.jdvres_tbl <- function(x) { options(scipen = 100L); c(1L, 1L) }"
   )
   scan_cache_check()
   # Both functions start without keys. The method replaces one before
   # description and the other after it has already been described.
   scan_cache_run(c(
     "jdvres_0 <- jdvres_z <- function(x = sum(1)) x",
-    "dim.Table <- function(x) {",
+    "dim.jdvres_tbl <- function(x) {",
     "  jdvres_0 <<- jdvres_z <<- function(y = 2L) y",
     "  c(1L, 1L)",
     "}"
@@ -404,7 +427,7 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
   )
   scan_cache_run(c(
     "jdvres_0 <- function(x = sum(1)) x",
-    "dim.Table <- function(x) {",
+    "dim.jdvres_tbl <- function(x) {",
     "  jdvres_0 <<- function(y = sum(2)) y",
     "  c(1L, 1L)",
     "}"
@@ -414,23 +437,22 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
 
 test_that("a binding that becomes a table during the scan is checked again", {
   skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
-  skip_if_not_installed("arrow")
-  loadNamespace("arrow")
-  res_cleanup(c("jdvres_a_tbl", "jdvres_b_tbl", "jdvres_c", "dim.Table"))
+  res_cleanup(c("jdvres_a_tbl", "jdvres_b_tbl", "jdvres_c", "dim.jdvres_tbl"))
+  scan_cache_table()
   .jdv_state$res_cache <- NULL
   withr::defer(.jdv_state$res_cache <- NULL)
   scan_cache_run(c(
-    "jdvres_a_tbl <- structure(list(), class = 'Table');",
+    "jdvres_a_tbl <- structure(list(), class = 'jdvres_tbl');",
     "jdvres_b_tbl <- 1L; jdvres_c <- 1L;",
-    "dim.Table <- function(x) c(1L, 1L)"
+    "dim.jdvres_tbl <- function(x) c(1L, 1L)"
   ))
   .jdv_resources_scan()
   # The first table turns the reused binding jdvres_b_tbl into a table, whose
   # description then changes jdvres_c, which was already checked.
   scan_cache_run(c(
-    "dim.Table <- function(x) {",
-    "  if (!inherits(jdvres_b_tbl, 'Table')) {",
-    "    jdvres_b_tbl <<- structure(list(), class = 'Table')",
+    "dim.jdvres_tbl <- function(x) {",
+    "  if (!inherits(jdvres_b_tbl, 'jdvres_tbl')) {",
+    "    jdvres_b_tbl <<- structure(list(), class = 'jdvres_tbl')",
     "  } else {",
     "    jdvres_c <<- 1:7",
     "  }",
@@ -442,34 +464,33 @@ test_that("a binding that becomes a table during the scan is checked again", {
     Filter(function(entry) identical(entry$label, label), entries)[[1L]]$summary
   }
   expect_identical(summary_of("jdvres_c"), "integer (7)")
-  scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
+  scan_cache_run("dim.jdvres_tbl <- function(x) c(1L, 1L)")
   scan_cache_check()
 })
 
 test_that("methods that keep changing bindings drop the cache", {
   skip_if(!.jdv_track_supported(), "Bindings are not readable before R 4.6.0.")
-  skip_if_not_installed("arrow")
-  loadNamespace("arrow")
-  res_cleanup(c(paste0("jdvres_t", 1:6), "dim.Table"))
+  res_cleanup(c(paste0("jdvres_t", 1:6), "dim.jdvres_tbl"))
+  scan_cache_table()
   .jdv_state$res_cache <- NULL
   withr::defer(.jdv_state$res_cache <- NULL)
   scan_cache_run(c(
     "local(for (i in 2:6) {",
     "  assign(paste0('jdvres_t', i), 1L, envir = globalenv())",
     "})",
-    "jdvres_t1 <- structure(list(n = 1L), class = 'Table')",
-    "dim.Table <- function(x) c(1L, 1L)"
+    "jdvres_t1 <- structure(list(n = 1L), class = 'jdvres_tbl')",
+    "dim.jdvres_tbl <- function(x) c(1L, 1L)"
   ))
   .jdv_resources_scan()
   expect_false(is.null(.jdv_state$res_cache))
   # Now each description of a table turns the next binding, which the scan
   # has reused, into a table: a chain longer than the passes allow.
   scan_cache_run(c(
-    "dim.Table <- function(x) {",
+    "dim.jdvres_tbl <- function(x) {",
     "  n <- x$n + 1L",
     "  if (n <= 6L) {",
     "    assign(paste0('jdvres_t', n),",
-    "      structure(list(n = n), class = 'Table'), envir = globalenv())",
+    "      structure(list(n = n), class = 'jdvres_tbl'), envir = globalenv())",
     "  }",
     "  c(1L, 1L)",
     "}"
@@ -481,7 +502,7 @@ test_that("methods that keep changing bindings drop the cache", {
   last <- Filter(function(entry) identical(entry$label, "jdvres_t6"), entries)
   expect_identical(last[[1L]]$kind, "table")
   # The next scan describes everything again and agrees with a full one.
-  scan_cache_run("dim.Table <- function(x) c(1L, 1L)")
+  scan_cache_run("dim.jdvres_tbl <- function(x) c(1L, 1L)")
   scan_cache_check()
 })
 
