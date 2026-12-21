@@ -990,12 +990,12 @@
   if (any(reuse)) {
     plain_function[reuse] <- cache$plain_function[at[reuse]]
   }
-  describe <- function(i) {
+  describe <- function(i, recheck = FALSE) {
     read <- .jdv_tree_binding_read(globalenv(), names[[i]])
     plain <- .jdv_resource_plain_function(read$value)
-    # A plain function without a candidate key already has code zero.
-    # Leave it uncached instead of repeating the same failed key lookup.
-    if (!plain || code[[i]] != 0L) {
+    # Skip a failed key lookup only on the first pass. A method may
+    # replace an unkeyed function with one that now has a key.
+    if (recheck || !plain || code[[i]] != 0L) {
       taken <- .jdv_resources_fingerprint_read(names[[i]], read)
       code[[i]] <<- taken$code
       a[[i]] <<- taken$a
@@ -1039,12 +1039,14 @@
     stale <- if (is.null(again)) {
       code != 0L
     } else {
-      code != 0L &
-        (again$code != code | again$a != a | again$b != b | again$key != key)
+      again$code != code |
+        (code != 0L & (again$a != a | again$b != b | again$key != key))
     }
-    stale <- which(stale)
+    # A method can replace one complex function with another. Neither
+    # has a key, so only a fresh signature can detect that change.
+    stale <- which(stale | (code == 0L & plain_function))
     for (i in stale) {
-      describe(i)
+      describe(i, recheck = TRUE)
     }
     ran_method <- any(code[stale] == 0L & !plain_function[stale])
   }

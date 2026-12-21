@@ -230,13 +230,15 @@ test_that("simple formals determine reuse, including numeric formatting", {
     function(z = FALSE, x) x,
     function(z = NULL, x) x,
     function(z, x) x,
-    function(z = 1e5, x) x
+    function(z = 1e5, x = 1.23456789) x
   )) {
     assign("jdvres_fun", f, globalenv())
     scan_cache_check()
     expect_true(.jdv_state$res_cache$code != 0L)
     scan_cache_check()
   }
+  withr::local_options(list(OutDec = ",", digits = 3L))
+  scan_cache_check()
   options(scipen = 100L)
   scan_cache_check()
   options(scipen = 0L)
@@ -245,7 +247,7 @@ test_that("simple formals determine reuse, including numeric formatting", {
     .jdv_resource_signature = function(x) stop("unexpected rebuild")
   )
   previous <- .jdv_state$res_cache$entries
-  assign("jdvres_fun", function(z = 1e5, x) z, globalenv())
+  assign("jdvres_fun", function(z = 1e5, x = 1.23456789) z, globalenv())
   expect_identical(.jdv_resources_scan(), previous)
 })
 
@@ -340,7 +342,7 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
   loadNamespace("arrow")
   # The Arrow table entry calls dim(), which here changes a binding that was
   # fingerprinted earlier in the same scan.
-  res_cleanup(c("jdvres_a_tbl", "jdvres_z", "dim.Table"))
+  res_cleanup(c("jdvres_0", "jdvres_a_tbl", "jdvres_z", "dim.Table"))
   .jdv_state$res_cache <- NULL
   withr::defer(.jdv_state$res_cache <- NULL)
   assign("jdvres_z", 1L, envir = globalenv())
@@ -382,6 +384,31 @@ test_that("a binding changed while the scan runs is not cached wrongly", {
   scan_cache_run(
     "dim.Table <- function(x) { options(scipen = 100L); c(1L, 1L) }"
   )
+  scan_cache_check()
+  # Both functions start without keys. The method replaces one before
+  # description and the other after it has already been described.
+  scan_cache_run(c(
+    "jdvres_0 <- jdvres_z <- function(x = sum(1)) x",
+    "dim.Table <- function(x) {",
+    "  jdvres_0 <<- jdvres_z <<- function(y = 2L) y",
+    "  c(1L, 1L)",
+    "}"
+  ))
+  scan_cache_check()
+  cache <- .jdv_state$res_cache
+  at <- match(c("jdvres_0", "jdvres_z"), cache$names)
+  expect_true(all(cache$code[at] != 0L))
+  expect_identical(
+    cache$key[at],
+    .jdv_resources_fingerprint(cache$names[at])$key
+  )
+  scan_cache_run(c(
+    "jdvres_0 <- function(x = sum(1)) x",
+    "dim.Table <- function(x) {",
+    "  jdvres_0 <<- function(y = sum(2)) y",
+    "  c(1L, 1L)",
+    "}"
+  ))
   scan_cache_check()
 })
 
