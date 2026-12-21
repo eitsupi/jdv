@@ -17,7 +17,10 @@ scan_cache_run <- function(code) {
 # calling test ends, with its size from dim(). The listing calls no method of
 # a known table while the global environment binds one, so these tests give
 # their own class an entry whose method they can define there, to describe
-# tables whose methods change other bindings while the scan runs.
+# tables whose methods change other bindings while the scan runs. The entry
+# deliberately has no `generic`, which is what lets it bypass that check: it
+# tests the scan cache, not the guard, and every entry of the real table
+# names its generic (see test-source-shape.R).
 scan_cache_table <- function(.env = parent.frame()) {
   local_mocked_bindings(
     .jdv_source_foreign_tables = c(

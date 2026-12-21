@@ -374,6 +374,32 @@ test_that("a Polars method bound in the global environment is not looked up", {
   )
 })
 
+test_that("an entry that calls a method names the generic it calls", {
+  for (entry in .jdv_source_foreign_tables) {
+    calls <- !is.null(entry$stored_dim) || !is.null(entry$stored_length)
+    expect_identical(!is.null(entry$generic), calls, info = entry$classes)
+  }
+})
+
+test_that("a plain function bound in the global environment is not called", {
+  skip_if_not_installed("arrow")
+  table <- arrow::arrow_table(x = 1:3)
+  called <- 0L
+  assign(
+    "dim.Table",
+    function(x) {
+      called <<- called + 1L
+      c(1L, 1L)
+    },
+    envir = globalenv()
+  )
+  withr::defer(rm("dim.Table", envir = globalenv()))
+  shape <- .jdv_source_listing_shape(table)
+  expect_identical(shape$kind, "table")
+  expect_null(shape$dim)
+  expect_identical(called, 0L)
+})
+
 test_that("a method that cannot be checked is not looked up", {
   skip_if_not_installed("arrow")
   table <- arrow::arrow_table(x = 1:3)

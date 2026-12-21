@@ -135,7 +135,8 @@ jdv_source.default <- function(x, ...) {
 # package's own subclasses of them. `requires`, if given, is a class that the
 # package's objects of these classes always inherit. `generic` is the generic
 # that `stored_dim` or `stored_length` calls on the object, whose candidate
-# methods are checked first. `stored_dim` returns rows and columns,
+# methods are checked first; an entry that calls a method must name it, since
+# an entry without one is not checked. `stored_dim` returns rows and columns,
 # where the rows may be NA when the object does not store them, and
 # `stored_length` returns the length of a column-like object. Each comment
 # says why the value is stored rather than computed. An entry with neither
