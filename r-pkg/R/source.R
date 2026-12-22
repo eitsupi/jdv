@@ -122,19 +122,22 @@ jdv_source.default <- function(x, ...) {
 # first, and an active binding there named like a candidate method is
 # evaluated by the lookup. So the call is skipped, and the size left out,
 # when the global environment binds `<generic>.<class>` for any class of the
-# object or `default`, or when that cannot be checked. Past the global
-# environment, dispatch skips the attached environments and goes to the
-# registered methods. The methods are still dispatched as usual, so this does
-# not prove where a method comes from: methods registered in place of the
-# package's, an object that imitates the class attribute exactly, and the
-# methods that the package's method calls in turn (such as names.Schema()
-# from names.Dataset()) can still run other code.
+# object or `default`, or when that cannot be checked. The same goes for the
+# generics that the package's method uses in turn to read the fields of the
+# object, such as `$`. Past the global environment, dispatch skips the attached
+# environments and goes to the registered methods. The methods are still
+# dispatched as usual, so this does not prove where a method comes from:
+# methods registered in place of the package's, an object that imitates the
+# class attribute exactly, and the methods that the package's method calls in
+# turn on objects of other classes (such as names.Schema() from
+# names.Dataset()) can still run other code.
 
 # The tabular classes of other packages that jdv_source() opens as grids.
 # `classes` are the classes with a jdv_source() method and `also` are the
 # package's own subclasses of them. `requires`, if given, is a class that the
 # package's objects of these classes always inherit. `generic` is the generic
-# that `stored_dim` or `stored_length` calls on the object, whose candidate
+# that `stored_dim` or `stored_length` calls on the object, and any the
+# package's method calls beyond .jdv_source_field_generics, whose candidate
 # methods are checked first; an entry that calls a method must name it, since
 # an entry without one is not checked. `stored_dim` returns rows and columns,
 # where the rows may be NA when the object does not store them, and
@@ -207,7 +210,9 @@ jdv_source.default <- function(x, ...) {
     classes = "polars_data_frame",
     kind = "table",
     requires = "polars_object",
-    generic = "dim",
+    # `$` on a Polars object calls names() on its table of methods, which has
+    # the class `polars_object` too.
+    generic = c("dim", "names"),
     # A DataFrame is materialized: dim() returns its stored height and width.
     stored_dim = function(x) dim(x)
   ),
@@ -230,7 +235,7 @@ jdv_source.default <- function(x, ...) {
     classes = "polars_series",
     kind = "value",
     requires = "polars_object",
-    generic = "length",
+    generic = c("length", "names"),
     # A Series is materialized: length() returns its stored length.
     stored_length = function(x) length(x)
   )
@@ -260,18 +265,22 @@ jdv_source.default <- function(x, ...) {
   NULL
 }
 
-# Whether looking up a method of `generic` for an object of `classes` could
-# evaluate a binding in the global environment, which S3 dispatch reads
+# The generics that the methods of these packages use to read the fields of an
+# object, checked for every entry that calls a method.
+.jdv_source_field_generics <- c("$", "[[")
+
+# Whether looking up a method of any of `generics` for an object of `classes`
+# could evaluate a binding in the global environment, which S3 dispatch reads
 # before the package's registered methods: TRUE when the global environment
 # binds `<generic>.<class>` for any of the classes or `default`, or when that
 # cannot be checked, for example for a name too long to be a variable name.
 # exists() does not evaluate the binding it finds. Dispatch skips the
 # attached environments after the global environment, and the S3 registry is
 # not checked.
-.jdv_source_method_bound <- function(generic, classes) {
+.jdv_source_method_bound <- function(generics, classes) {
   tryCatch(
     {
-      candidates <- paste0(generic, ".", c(classes, "default"))
+      candidates <- outer(generics, c(classes, "default"), paste, sep = ".")
       any(vapply(
         candidates,
         exists,
@@ -367,7 +376,10 @@ jdv_source.default <- function(x, ...) {
   # when its method cannot be looked up safely.
   if (
     !is.null(entry$generic) &&
-      .jdv_source_method_bound(entry$generic, info$class)
+      .jdv_source_method_bound(
+        c(entry$generic, .jdv_source_field_generics),
+        info$class
+      )
   ) {
     return(list(kind = entry$kind, dim = NULL, length = NULL, foreign = TRUE))
   }

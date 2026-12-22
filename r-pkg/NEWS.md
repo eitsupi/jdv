@@ -5,6 +5,9 @@
 - `jdv_binding()` is faster when called for many variables. It no longer
   compares R versions on each call, which could evaluate active bindings such
   as `Ops.R_system_version` in the global environment (#36).
+- When listing Arrow and Polars objects, jdv now checks for more method names in
+  the global environment. For example, if `$.Table` is bound there, Arrow Tables
+  are listed without a size and the binding is not evaluated.
 
 # jdv 0.1.2
 
