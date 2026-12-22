@@ -879,6 +879,30 @@ test_that("jdv_binding never evaluates promises or active bindings", {
   expect_identical(counter$n, 1L)
 })
 
+test_that("jdv_binding does not look up version comparison methods", {
+  methods <- c("Ops.R_system_version", ">=.R_system_version")
+  for (method in methods) {
+    skip_if(exists(method, envir = globalenv(), inherits = FALSE))
+  }
+  withr::defer(suppressWarnings(rm(list = methods, envir = globalenv())))
+  counter <- new.env()
+  counter$n <- 0L
+  for (method in methods) {
+    makeActiveBinding(
+      method,
+      function() {
+        counter$n <- counter$n + 1L
+        stop("evaluated")
+      },
+      globalenv()
+    )
+  }
+  env <- new.env()
+  env$x <- mtcars
+  expect_identical(jdv_binding("x", env)$env, env)
+  expect_identical(counter$n, 0L)
+})
+
 test_that("an older R gives no binding", {
   env <- new.env()
   env$x <- mtcars

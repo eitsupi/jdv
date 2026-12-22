@@ -5,8 +5,14 @@
 # so identity is compared against a live object, never an address.
 
 # Reading a binding safely needs R_GetBindingType(), which exists from R 4.6.
+# This is decided once, when the package is installed, as the C code decides
+# whether to use that function when it is compiled. Comparing versions on each
+# call is slow, and its S3 dispatch can evaluate an active binding in the global
+# environment named like a method, such as `Ops.R_system_version`.
+.jdv_track_available <- getRversion() >= "4.6.0"
+
 .jdv_track_supported <- function() {
-  getRversion() >= "4.6.0"
+  .jdv_track_available
 }
 
 .jdv_track_same <- function(x, y) {
