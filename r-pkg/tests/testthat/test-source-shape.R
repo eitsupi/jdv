@@ -332,7 +332,7 @@ test_that("a method bound in the global environment is not looked up", {
   expect_identical(shape_counts(counter), c(dim.Table = 1L))
 })
 
-test_that("only the generic that is called is checked", {
+test_that("listing datasets and queries checks names() but not dim()", {
   skip_if_not_installed("arrow")
   skip_if_not_installed("dplyr")
   counter <- shape_bind_counting(c("dim.Dataset", "dim.arrow_dplyr_query"))
@@ -371,6 +371,39 @@ test_that("a Polars method bound in the global environment is not looked up", {
   expect_identical(
     shape_counts(counter),
     c(dim.polars_object = 0L, length.polars_series = 0L)
+  )
+})
+
+# Listing `x` evaluates none of `names`, bound one at a time, and leaves out
+# the size. Each can be evaluated by the package's own method. The binding is
+# removed before the expectations, since testthat may use the same generics.
+expect_shape_skips <- function(x, names) {
+  force(x)
+  for (name in names) {
+    counter <- shape_bind_counting(name)
+    shape <- .jdv_source_listing_shape(x)
+    suppressWarnings(rm(list = name, envir = globalenv()))
+    expect_true(shape$foreign)
+    expect_null(shape$dim)
+    expect_null(shape$length)
+    expect_identical(shape_counts(counter), setNames(0L, name))
+  }
+}
+
+test_that("methods that read the fields of an Arrow table are not looked up", {
+  skip_if_not_installed("arrow")
+  table <- arrow::arrow_table(x = 1:3)
+  expect_shape_skips(table, "$.Table")
+  expect_shape_skips(arrow::as_record_batch_reader(table), "[[.default")
+})
+
+test_that("methods that read the fields of a Polars object are not looked up", {
+  skip_if_not_installed("polars")
+  df <- polars::pl$DataFrame(x = 1:3)
+  expect_shape_skips(df, c("$.default", "names.polars_object"))
+  expect_shape_skips(
+    df$get_column("x"),
+    c("[[.polars_object", "names.polars_object")
   )
 })
 
