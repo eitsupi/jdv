@@ -2,6 +2,9 @@
 
 - Listing a data frame with malformed row names no longer triggers undefined
   behavior in R, which sanitizers reported.
+- `jdv_binding()` is faster when called for many variables. It no longer
+  compares R versions on each call, which could evaluate active bindings such
+  as `Ops.R_system_version` in the global environment (#36).
 
 # jdv 0.1.2
 
