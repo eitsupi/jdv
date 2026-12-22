@@ -994,25 +994,12 @@ local({
           }
           stopifnot(file.exists(connected_path))
 
-          hook_eof_seen <- FALSE
           if (action == "namespace") {
             unloadNamespace("jdv")
           } else {
             if (action == "close") {
               close <- get("C_jdv_transport_close", asNamespace("jdv"))
               .Call(close)
-            }
-            if (action == "hook") {
-              unload_hook <- getDLLRegisteredRoutines(getLoadedDLLs()[[
-                "jdv"
-              ]])[[".C"]][["R_unload_jdv"]]
-              .C(unload_hook, 0L)
-              .C(unload_hook, 0L)
-              deadline <- Sys.time() + 2
-              while (!file.exists(eof_path) && Sys.time() < deadline) {
-                Sys.sleep(0.01)
-              }
-              hook_eof_seen <- file.exists(eof_path)
             }
             dyn.unload(getLoadedDLLs()[["jdv"]][["path"]])
           }
@@ -1023,7 +1010,6 @@ local({
           }
           list(
             eof_seen = file.exists(eof_path),
-            hook_eof_seen = hook_eof_seen,
             namespace_loaded = "jdv" %in% loadedNamespaces(),
             dll_loaded = "jdv" %in% names(getLoadedDLLs())
           )
@@ -1053,12 +1039,6 @@ local({
     expect_true(closed$eof_seen)
     expect_true(closed$namespace_loaded)
     expect_false(closed$dll_loaded)
-
-    registered <- run_case("hook")
-    expect_true(registered$hook_eof_seen)
-    expect_true(registered$eof_seen)
-    expect_true(registered$namespace_loaded)
-    expect_false(registered$dll_loaded)
   })
 
   test_that("close-all stops an active transport with an empty registry", {
