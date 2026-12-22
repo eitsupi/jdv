@@ -132,6 +132,7 @@ test_that("a data frame is fingerprinted by its column and row counts", {
     integer = frame(2:4),
     character = frame(c("a", "b", "c")),
     empty = data.frame(x = integer()),
+    empty_compact = frame(c(NA_integer_, 0L), list(x = integer())),
     zero_columns = data.frame(x = 1:3)[, 0L],
     none = structure(list(x = 1:3), class = "data.frame"),
     two = frame(1:2, list(x = 1:2)),
@@ -144,7 +145,7 @@ test_that("a data frame is fingerprinted by its column and row counts", {
   }
   prints <- .Call(C_jdv_resources_fingerprint, globalenv(), names)
   expect_true(all(prints$code == 0x200L))
-  expect_identical(prints$a, c(1, 1, 1, 1, 1, 1, 0, 1, 1, 1))
+  expect_identical(prints$a, c(1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1))
   expect_identical(
     prints$b,
     vapply(
