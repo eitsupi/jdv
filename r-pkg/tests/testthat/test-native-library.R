@@ -82,18 +82,10 @@ test_that("the native library registers only its private routines", {
   expect_error(getNativeSymbolInfo("cJSON_Version", PACKAGE = "jdv"))
 })
 
-test_that("the registered unload hook is safe to call repeatedly", {
-  dll <- getLoadedDLLs()[["jdv"]]
-  unload_hook <- getDLLRegisteredRoutines(dll)[[".C"]][["R_unload_jdv"]]
-
-  expect_no_error(.C(unload_hook, 0L))
-  expect_true(.Call(C_jdv_transport_can_unload))
-  expect_no_error(.C(unload_hook, 0L))
-  expect_true(.Call(C_jdv_transport_can_unload))
-})
-
+# This runs the unload hook through R's own unloading, including on CRAN when
+# callr is available. Calling the hook directly with .C() would pass it
+# something other than a DllInfo.
 test_that("the package can unload and load repeatedly in a fresh session", {
-  skip_on_cran()
   skip_if_not_installed("callr")
   skip_if(
     !file.exists(file.path(find.package("jdv"), "Meta", "package.rds")),
