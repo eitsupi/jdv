@@ -1,5 +1,8 @@
 # jdv (development version)
 
+- Listing a data frame with malformed row names no longer triggers undefined
+  behavior in R, which sanitizers reported.
+
 # jdv 0.1.2
 
 ## New features

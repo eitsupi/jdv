@@ -133,7 +133,9 @@ test_that("a data frame is fingerprinted by its column and row counts", {
     character = frame(c("a", "b", "c")),
     empty = data.frame(x = integer()),
     zero_columns = data.frame(x = 1:3)[, 0L],
-    none = structure(list(x = 1:3), class = "data.frame")
+    none = structure(list(x = 1:3), class = "data.frame"),
+    two = frame(1:2, list(x = 1:2)),
+    two_other = frame(c(5L, 9L), list(x = 1:2))
   )
   names <- paste0("jdvres_frame_", names(frames))
   res_cleanup(c(names, "jdvres_frame_malformed"))
@@ -142,7 +144,7 @@ test_that("a data frame is fingerprinted by its column and row counts", {
   }
   prints <- .Call(C_jdv_resources_fingerprint, globalenv(), names)
   expect_true(all(prints$code == 0x200L))
-  expect_identical(prints$a, c(1, 1, 1, 1, 1, 1, 0, 1))
+  expect_identical(prints$a, c(1, 1, 1, 1, 1, 1, 0, 1, 1, 1))
   expect_identical(
     prints$b,
     vapply(
@@ -152,7 +154,10 @@ test_that("a data frame is fingerprinted by its column and row counts", {
       USE.NAMES = FALSE
     )
   )
-  # Row names of an unexpected form are not fingerprinted.
+  # Row names of an unexpected form are not fingerprinted, and the object is
+  # listed as a table without a size. Do not call nrow(), dim() or
+  # attr(, "row.names") on it or print it: base R takes abs(NA_integer_) in C
+  # for it, which sanitizers report.
   malformed <- data.frame(x = 1:2)
   attr(malformed, "row.names") <- c(NA_integer_, NA_integer_)
   assign("jdvres_frame_malformed", malformed, globalenv())
@@ -164,6 +169,20 @@ test_that("a data frame is fingerprinted by its column and row counts", {
     )$code,
     0L
   )
+  read <- .jdv_tree_binding_read(globalenv(), "jdvres_frame_malformed")
+  expect_identical(
+    .Call(
+      C_jdv_resources_fingerprint_read,
+      "jdvres_frame_malformed",
+      read$status,
+      read$value
+    )$code,
+    0L
+  )
+  shape <- .jdv_source_listing_shape(malformed)
+  expect_identical(shape$kind, "table")
+  expect_null(shape$dim)
+  scan_cache_check()
 })
 
 test_that("the cached scan always equals describing every binding", {

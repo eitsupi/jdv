@@ -315,7 +315,9 @@ jdv_source.default <- function(x, ...) {
 # than read.
 .jdv_source_stored_dim <- function(x, info = .jdv_tree_info(x)) {
   if ("data.frame" %in% info$class && identical(info$type, "list")) {
-    rows <- tryCatch(.row_names_info(x, 2L), error = function(error) NA)
+    # Type 1 is the stored count, negative for automatic row names. Type 2
+    # takes abs() of it in C, which is undefined for the malformed c(NA, NA).
+    rows <- tryCatch(.row_names_info(x, 1L), error = function(error) NA)
     if (length(rows) == 1L && !is.na(rows)) {
       return(as.double(c(abs(rows), info$length)))
     }

@@ -678,25 +678,40 @@ static int fingerprint_plain_type(SEXPTYPE type)
     }
 }
 
+/* An R_mapAttrib() callback that stores the row count held by the row.names
+ * attribute, or -1 when its form is unexpected, and stops there. */
+static SEXP fingerprint_row_names(SEXP tag, SEXP rows, void *data)
+{
+    if (tag != R_RowNamesSymbol) return NULL;
+    double *count = data;
+    *count = -1.0;
+    if (TYPEOF(rows) != INTSXP && TYPEOF(rows) != STRSXP) return R_NilValue;
+    R_xlen_t n = XLENGTH(rows);
+    /* R stores the compact form as an ordinary vector. Row names that are
+     * ALTREP, such as 1:2, count by length, so no element method is called. */
+    if (TYPEOF(rows) == INTSXP && !ALTREP(rows) && n == 2 &&
+        INTEGER_ELT(rows, 0) == NA_INTEGER) {
+        /* c(NA, n) or c(NA, -n). NA_INTEGER is INT_MIN, which has no int
+         * negation, so it is checked first. */
+        int compact = INTEGER_ELT(rows, 1);
+        if (compact != NA_INTEGER) *count = compact < 0 ? -compact : compact;
+    } else if (n <= INT_MAX) {
+        *count = (double)n;
+    }
+    return R_NilValue;
+}
+
 /*
  * The row count of a data frame as `.row_names_info(x, 2L)` gives it, or -1
- * when the row names are of an unexpected form. Rf_getAttrib() gives the
- * compact form c(NA, n) as a compact sequence of length |n| whose elements
- * are not created.
+ * when the row names are of an unexpected form. The stored attribute is read
+ * as it is: Rf_getAttrib() expands the compact form and R_nrow() counts it,
+ * and both take abs() of the count, which is undefined for the malformed
+ * c(NA, NA).
  */
 static double fingerprint_row_count(SEXP x)
 {
-    SEXP rows = PROTECT(Rf_getAttrib(x, R_RowNamesSymbol));
-    double count = -1.0;
-    if (rows == R_NilValue) {
-        count = 0.0;
-    } else if (TYPEOF(rows) == INTSXP || TYPEOF(rows) == STRSXP) {
-        /* A malformed compact form such as c(NA, NA) does not get here:
-         * Rf_getAttrib() gives it as a double sequence. */
-        R_xlen_t n = XLENGTH(rows);
-        if (n <= INT_MAX) count = (double)n;
-    }
-    UNPROTECT(1);
+    double count = 0.0;
+    R_mapAttrib(x, fingerprint_row_names, &count);
     return count;
 }
 
